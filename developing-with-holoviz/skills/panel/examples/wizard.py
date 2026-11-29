@@ -14,9 +14,11 @@ Run: panel serve examples/wizard.py --dev --show
 import panel as pn
 import param
 
-pn.extension(throttled=True)
+INTER_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 
-SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+pn.extension(throttled=True, css_files=[INTER_CSS])
+
+SANS = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
 
 # Professional theme - refined navy/teal palette
 THEME_CONFIG = {

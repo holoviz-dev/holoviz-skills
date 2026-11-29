@@ -19,13 +19,21 @@ import panel as pn
 import param
 from bokeh.models import DatetimeTickFormatter, NumeralTickFormatter
 
-pn.extension("tabulator", throttled=True, defer_load=True, loading_indicator=True)
+INTER_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+
+pn.extension(
+    "tabulator",
+    throttled=True,
+    defer_load=True,
+    loading_indicator=True,
+    css_files=[INTER_CSS],
+)
 
 # ---------------------------------------------------------------------------
 # Theme
 # ---------------------------------------------------------------------------
 
-SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+SANS = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
 
 THEME_CONFIG = {
     "light": {
