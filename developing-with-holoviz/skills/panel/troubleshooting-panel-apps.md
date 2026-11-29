@@ -83,7 +83,7 @@ The auto-generated header anchor renders on hover. Fix: `pn.pane.Markdown(..., d
 
 ## Component rebuilds or flickers on every change
 
-A `@param.depends` method (no `watch=True`) returns a *new* layout/widget each call, so the subtree is recreated. Fix: create panes once in `__init__` and update properties; use `pn.pane.Placeholder` when the content *type* varies. Full checklist: [Reviewing Panel Apps](reviewing-panel-apps.md#flickering-from-recreated-components).
+A `@param.depends` method or `pn.bind` function (no `watch=True`) returns a *new* layout, widget or pane each call, so the subtree is recreated. Fix: build each component once and pass it a reactive reference for the value that changes, so Panel updates that property in place: `pn.ui.Markdown(self._summary)` where `_summary` returns a string, `pn.ui.Button(label=self.param.step.rx.pipe(label_for))`, `hv.DynamicMap(self._plot)`. Component parameters accept a Parameter, an `rx` expression, a depends method or a bound function ([Reactive Output References](SKILL.md#reactive-output-references)). Set properties imperatively in a `watch=True` callback only when one change has to update several components together, and use `pn.pane.Placeholder` when the content *type* varies. Full checklist: [Reviewing Panel Apps](reviewing-panel-apps.md#flickering-from-recreated-components).
 
 ## `pn.ui.Page` renders blank (no header/sidebar)
 

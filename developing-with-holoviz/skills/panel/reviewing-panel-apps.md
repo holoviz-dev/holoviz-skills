@@ -34,7 +34,7 @@ def __init__(self, **params):
     super().__init__(**params)
 ```
 
-**What to look for**: any `@param.depends` method (without `watch=True`) that returns `pn.Column`, `pn.Row`, `pn.ui.Paper`, or any newly constructed layout, widget or pane; and the same shape in `pn.ui.Column(pn.bind(build_view, ...))`, where `build_view` returns a new layout. The fix is always the same — create once, update properties. Returning (or yielding) an *existing* instance, e.g. `return self._results_column`, is not this bug: nothing is recreated.
+**What to look for**: any `@param.depends` method (without `watch=True`) that returns `pn.Column`, `pn.Row`, `pn.ui.Paper`, or any newly constructed layout, widget or pane; and the same shape in `pn.ui.Column(pn.bind(build_view, ...))`, where `build_view` returns a new layout. The fix is always the same: create the component once and pass the changing value to it as a reactive reference, e.g. `pn.ui.Markdown(self._summary)` where `_summary` returns a string, or `label=self.param.step.rx.pipe(label_for)` ([Reactive Output References](SKILL.md#reactive-output-references)). Setting properties in a `watch=True` callback is the fallback when one change updates several components together. Returning (or yielding) an *existing* instance, e.g. `return self._results_column`, is not this bug: nothing is recreated.
 
 For content that genuinely varies in type (string one moment, plot the next), use `pn.pane.Placeholder`:
 
