@@ -280,10 +280,11 @@ from bokeh.themes import Theme
 
 SANS, MONO = "system-ui, sans-serif", "ui-monospace, monospace"
 
-pn.state.curdoc.theme = Theme(json={"attrs": {
-    "Axis": {"axis_label_text_font": SANS, "major_label_text_font": MONO},
-    "Title": {"text_font": SANS, "text_font_size": "1.1em"},
-}})
+if pn.state.curdoc:
+    pn.state.curdoc.theme = Theme(json={"attrs": {
+        "Axis": {"axis_label_text_font": SANS, "major_label_text_font": MONO},
+        "Title": {"text_font": SANS, "text_font_size": "1.1em"},
+    }})
 ```
 
 Do this at module level of the served script (`pn.state.curdoc` is `None` outside a server

@@ -45,6 +45,7 @@ LAYOUT_CONSTRUCTOR_SUFFIXES = (
     "Drawer",
     "Dialog",
     "WidgetBox",
+    "Page",
 )
 PANEL_MODULES = ("panel", "panel_material_ui")
 # Single-select widgets that coerce a None value to their first option.
@@ -433,12 +434,12 @@ def check_bound_layouts(tree: ast.Module, aliases: set[str]) -> list[Violation]:
         for cls in ast.walk(tree)
         if isinstance(cls, ast.ClassDef)
     ]
-    found: dict[int, Violation] = {}
+    found: dict[tuple[int, int], Violation] = {}
     for scope, methods in scopes:
         for node in ast.walk(scope):
             if not (
                 _creates_component(node, aliases)
-                and _call_name(node) in LAYOUT_CONSTRUCTOR_SUFFIXES + ("Page",)
+                and _call_name(node) in LAYOUT_CONSTRUCTOR_SUFFIXES
             ):
                 continue
             for child in _layout_children(node):
@@ -447,7 +448,7 @@ def check_bound_layouts(tree: ast.Module, aliases: set[str]) -> list[Violation]:
                 func = _resolve_bound_function(child.args[0], functions, methods)
                 if func is None or not _returns_component(func, aliases):
                     continue
-                found[child.lineno] = Violation(
+                found[(child.lineno, child.col_offset)] = Violation(
                     child.lineno,
                     "FLICKER_RECREATED_LAYOUT",
                     f"`pn.bind({func.name}, ...)` is a layout child and `{func.name}` returns "
@@ -476,52 +477,74 @@ def check_function_level(tree: ast.Module, aliases: set[str]) -> list[Violation]
     return violations
 
 
-def _none_default_selectors(tree: ast.Module) -> set[str]:
-    """Names of class-level `param.Selector(default=None, ...)` parameters."""
-    return {
-        target.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ClassDef)
-        for stmt in node.body
-        if isinstance(stmt, ast.Assign)
-        and _call_name(stmt.value) in ("Selector", "ObjectSelector")
-        and _kwarg_is(stmt.value, "default", None)
-        for target in stmt.targets
-        if isinstance(target, ast.Name)
-    }
+def _class_none_default_selectors(cls: ast.ClassDef) -> set[str]:
+    """Names of `param.Selector(default=None, ...)` parameters defined on *cls*."""
+    names: set[str] = set()
+    for stmt in cls.body:
+        if isinstance(stmt, ast.Assign):
+            targets = stmt.targets
+            value = stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            targets = [stmt.target]
+            value = stmt.value
+        else:
+            continue
+        if _call_name(value) in ("Selector", "ObjectSelector") and _kwarg_is(
+            value, "default", None
+        ):
+            names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
 
 
 def check_radio_default_none(tree: ast.Module) -> list[Violation]:
-    none_params = _none_default_selectors(tree)
-    violations = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        parts = _dotted(node.func)
-        if parts[-2:-1] and parts[-1] == "from_param":
-            widget = parts[-2]
-            arg = node.args[0] if node.args else None
-            hit = (
-                isinstance(arg, ast.Attribute)
-                and arg.attr in none_params
-                and isinstance(arg.value, ast.Attribute)
-                and arg.value.attr == "param"
-            )
-        else:
-            widget = _call_name(node)
-            hit = _kwarg_is(node, "value", None) or _kwarg_is(node, "default", None)
-        if widget in COERCING_SELECT_NAMES and hit:
-            violations.append(
-                Violation(
-                    node.lineno,
-                    "RADIO_DEFAULT_NONE",
-                    f"{widget} bound to a None value — it coerces to and displays the first "
-                    "option, so picking that option fires no event. Set a real default, add "
-                    "a sentinel option, or use AutocompleteInput.",
-                    "troubleshooting-panel-apps.md"
-                    "#first-option-cant-be-selected-selection-widget-with-defaultnone",
+    by_class = {
+        id(node): _class_none_default_selectors(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+    }
+    all_none_params = set().union(*by_class.values()) if by_class else set()
+    violations: list[Violation] = []
+
+    def visit(node: ast.AST, cls_none_params: set[str] | None) -> None:
+        if isinstance(node, ast.ClassDef):
+            cls_none_params = by_class[id(node)]
+        if isinstance(node, ast.Call):
+            parts = _dotted(node.func)
+            if parts[-2:-1] and parts[-1] == "from_param":
+                widget = parts[-2]
+                arg = node.args[0] if node.args else None
+                if (
+                    isinstance(arg, ast.Attribute)
+                    and isinstance(arg.value, ast.Attribute)
+                    and arg.value.attr == "param"
+                ):
+                    pool = (
+                        cls_none_params
+                        if cls_none_params is not None and _is_self_attr(arg.value, "param")
+                        else all_none_params
+                    )
+                    hit = arg.attr in pool
+                else:
+                    hit = False
+            else:
+                widget = _call_name(node)
+                hit = _kwarg_is(node, "value", None) or _kwarg_is(node, "default", None)
+            if widget in COERCING_SELECT_NAMES and hit:
+                violations.append(
+                    Violation(
+                        node.lineno,
+                        "RADIO_DEFAULT_NONE",
+                        f"{widget} bound to a None value — it coerces to and displays the first "
+                        "option, so picking that option fires no event. Set a real default, add "
+                        "a sentinel option, or use AutocompleteInput.",
+                        "troubleshooting-panel-apps.md"
+                        "#first-option-cant-be-selected-selection-widget-with-defaultnone",
+                    )
                 )
-            )
+        for child in ast.iter_child_nodes(node):
+            visit(child, cls_none_params)
+
+    visit(tree, None)
     return violations
 
 
@@ -608,6 +631,16 @@ def check_mutating_params(tree: ast.Module) -> list[Violation]:
     return violations
 
 
+def _is_entry_point_call(node: ast.Call) -> bool:
+    name = _call_name(node)
+    if name in ("extension", "servable", "serve"):
+        return True
+    if name == "show":
+        # Exclude component methods like `self._modal.show()` inside a Viewer class.
+        return not (isinstance(node.func, ast.Attribute) and _is_self_attr(node.func.value))
+    return False
+
+
 def check_throttled(tree: ast.Module) -> list[Violation]:
     """Sliders without throttling, in a module that sets up or serves the app.
 
@@ -623,7 +656,7 @@ def check_throttled(tree: ast.Module) -> list[Violation]:
             name = _call_name(node)
             if name and name.endswith(SLIDER_SUFFIX):
                 has_slider = True
-            if name in ("extension", "servable", "serve", "show"):
+            if _is_entry_point_call(node):
                 is_entry_point = True
             if name == "extension" and _kwarg_is(node, "throttled", True):
                 has_throttled = True

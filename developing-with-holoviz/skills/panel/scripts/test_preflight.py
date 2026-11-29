@@ -208,7 +208,6 @@ w = pn.ui.RadioButtonGroup(
     "pn_depends_alias_matched": {
         "src": """
 import panel as pn
-import panel as pn
 
 class C:
     @pn.depends("x")
@@ -585,6 +584,67 @@ import panel as pn
 pn.ui.IntSlider(start=0, end=10).servable()
 """,
         "expect_checks": {"MISSING_THROTTLED"},
+    },
+    "modal_show_in_component_module_not_entry_point": {
+        "src": """
+import panel as pn
+
+class Controls(pn.viewable.Viewer):
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._slider = pn.ui.IntSlider(start=0, end=10)
+        self._modal = pn.ui.Modal("hi")
+
+    def _open(self):
+        self._modal.show()
+""",
+        "expect_checks": set(),
+    },
+    "annotated_selector_default_none_flagged": {
+        "src": """
+import param
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    city: str | None = param.Selector(default=None, objects=["Paris", "Rome"])
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._select = pn.ui.Select.from_param(self.param.city)
+""",
+        "expect_checks": {"RADIO_DEFAULT_NONE"},
+    },
+    "selector_default_none_scoped_per_class": {
+        "src": """
+import param
+import panel as pn
+
+class A(pn.viewable.Viewer):
+    mode = param.Selector(default=None, objects=["fast", "accurate"])
+
+class B(pn.viewable.Viewer):
+    mode = param.Selector(default="fast", objects=["fast", "accurate"])
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._select = pn.ui.Select.from_param(self.param.mode)
+""",
+        "expect_checks": set(),
+    },
+    "two_bound_layouts_on_same_line": {
+        "src": """
+import panel as pn
+
+def make_a(x):
+    return pn.ui.Column(pn.ui.Typography(x))
+
+def make_b(y):
+    return pn.ui.Column(pn.ui.Typography(y))
+
+pn.ui.Row(pn.bind(make_a, 1), pn.bind(make_b, 2))
+""",
+        "expect_checks": {"FLICKER_RECREATED_LAYOUT"},
+        "expect_count": 2,
     },
 }
 

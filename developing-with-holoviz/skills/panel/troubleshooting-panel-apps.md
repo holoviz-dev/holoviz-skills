@@ -87,9 +87,9 @@ A `@param.depends` method or `pn.bind` function (no `watch=True`) returns a *new
 
 ## `pn.ui.Page` renders blank (no header/sidebar)
 
-Gating `__panel__`'s `Page` return on `if pn.state.served:` is a bug: the guard is **always** `False` there, even under `panel serve`, so you always fall through to the bare fallback layout. `pn.state.served` inspects its *immediate caller's* module (`inspect.stack()[1]`) and asks whether that module is the served script — Bokeh names it `bokeh_app_<uuid>`. Panel itself calls `__panel__` (from `panel.viewable` / `panel.pane.base`), so the check sees Panel's module, never yours. Fix: build the `Page` once in `__init__` (e.g. `self._page = pn.ui.Page(...)`) and return it unconditionally from `__panel__` (`return self._page`) ([Page rules](using-panel-ui.md#page)).
+Gating `__panel__`'s `Page` return on `if pn.state.served:` breaks as soon as the `Viewer` class lives in an imported module: `pn.state.served` inspects the calling frame's module globals (`inspect.stack()[1]`) and checks whether that module is the served script (`bokeh_app_<uuid>`), so it is `False` in any imported module even under `panel serve` and silently falls through to the bare fallback layout. Fix: build the `Page` once in `__init__` (e.g. `self._page = pn.ui.Page(...)`) and return it unconditionally from `__panel__` (`return self._page`) ([Page rules](using-panel-ui.md#page)).
 
-`pn.state.served` is still the right check at **module level** of the served script, where your module *is* the caller — e.g. `if pn.state.served: App().servable()`. The rule is about where you call it, not the property being unreliable.
+`pn.state.served` is still the right check at **module level** of the served script itself — e.g. `if pn.state.served: App().servable()`. The rule is about where the code lives, not the property being unreliable.
 
 ## "responsive mode could not be enabled" or plot won't resize
 

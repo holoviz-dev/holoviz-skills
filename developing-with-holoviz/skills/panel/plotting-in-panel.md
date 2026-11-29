@@ -122,7 +122,7 @@ If what changed genuinely isn't a Parameter you can bind or depend on, a `param.
 ### One Element Per DynamicMap
 
 - **Each independently changing plot gets its own reactive callback and DynamicMap**, even when the plots share widgets. A callback can be a `pn.bind` result or a `@param.depends` method. Keep text and tables outside the DynamicMaps, each with its own reference (a Parameter, `rx` expression, depends method, or bound callable). A DynamicMap callback returns a HoloViews/hvPlot object, never `pn.Column`, `pn.pane.Markdown`, or a mixture of those with a plot.
-- Returning mixed types (`hv.Scatter` sometimes, `hv.NdOverlay` other times) raises `AssertionError`. The usual culprit is an empty-data branch; `df.hvplot.*(by=...)` on an empty frame already returns the normal type, so drop the branch.
+- Returning mixed types (`hv.Scatter` sometimes, `hv.NdOverlay` other times) raises `AssertionError`. The usual culprit is an empty-data branch; `df.hvplot.*(by=...)` on an empty frame already returns an `NdOverlay`, so drop the branch when the initial state is non-empty (or `by` is categorical). If the plot can *start* empty on a non-categorical `by` column, a 0-element `NdOverlay` raises `SkipRendering` on initial render — return a single-entry `hv.NdOverlay({"": hv.Scatter([], ...)}, kdims=[...])` instead.
 - Combining scatter + HLines inside `hv.Overlay([...])` loses hover tooltips.
 - Create one DynamicMap per element, combine with `*` at layout level. Each callback always returns the same element type.
 

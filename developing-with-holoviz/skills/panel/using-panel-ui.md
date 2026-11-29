@@ -161,10 +161,10 @@ pn.ui.Page(
 
 - Slider thumb hits the edge → add horizontal margin, e.g. `margin=(10, 20)`.
 - Mixed-height rows: set `align="center"` on the shorter *children*, not on the Row (it has no effect there); set gaps with `sx={"gap": "12px"}`, not per-item margins.
-  `align` is a **Panel** parameter on the layout and defaults to `"start"`; it sets the flex
-  alignment on the container, so it beats `sx={"alignSelf": "center"}` on the child. Reaching
-  for `alignSelf` first is the usual reason a short label still sits high against taller
-  buttons.
+  `align` is a **Panel** parameter on each child and defaults to `"start"`; it sets
+  `align-self` on the child's outer host, so it beats `sx={"alignSelf": "center"}` inside the
+  component. Reaching for `alignSelf` first is the usual reason a short label still sits high
+  against taller buttons.
 
 ### Components
 
