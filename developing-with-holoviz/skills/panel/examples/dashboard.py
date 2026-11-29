@@ -19,11 +19,21 @@ import panel as pn
 import param
 from bokeh.models import DatetimeTickFormatter, NumeralTickFormatter
 
-pn.extension("tabulator", throttled=True, defer_load=True, loading_indicator=True)
+INTER_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+
+pn.extension(
+    "tabulator",
+    throttled=True,
+    defer_load=True,
+    loading_indicator=True,
+    css_files=[INTER_CSS],
+)
 
 # ---------------------------------------------------------------------------
 # Theme
 # ---------------------------------------------------------------------------
+
+SANS = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
 
 THEME_CONFIG = {
     "light": {
@@ -35,7 +45,7 @@ THEME_CONFIG = {
             "error": {"main": "#c62828"},
         },
         "typography": {
-            "fontFamily": "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            "fontFamily": SANS,
             "h4": {"fontWeight": 600, "letterSpacing": "-0.02em"},
             "h6": {"fontWeight": 600},
             "body1": {"lineHeight": 1.6},
@@ -58,7 +68,7 @@ THEME_CONFIG = {
             "error": {"main": "#ef5350"},
         },
         "typography": {
-            "fontFamily": "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            "fontFamily": SANS,
             "h4": {"fontWeight": 600, "letterSpacing": "-0.02em"},
             "h6": {"fontWeight": 600},
             "body1": {"lineHeight": 1.6},
@@ -151,22 +161,22 @@ class SalesDashboard(pn.viewable.Viewer):
         # KPI Trend indicators — create once, update data via watcher
         trend_opts = dict(sizing_mode="stretch_width", height=120, plot_type="area")
         self._revenue_trend = pn.indicators.Trend(
-            name="Revenue ($K)",
+            label="Revenue ($K)",
             plot_color="#1565c0",
             **trend_opts,
         )
         self._units_trend = pn.indicators.Trend(
-            name="Units Sold",
+            label="Units Sold",
             plot_color="#26a69a",
             **trend_opts,
         )
         self._margin_trend = pn.indicators.Trend(
-            name="Gross Margin %",
+            label="Gross Margin %",
             plot_color="#2e7d32",
             **trend_opts,
         )
         self._aov_trend = pn.indicators.Trend(
-            name="Avg Order Value",
+            label="Avg Order Value",
             plot_color="#f57c00",
             **trend_opts,
         )
@@ -219,7 +229,6 @@ class SalesDashboard(pn.viewable.Viewer):
         self._empty_alert = pn.ui.Alert(
             object="No data matches the current filters. Try widening your selection.",
             severity="info",
-            variant="outlined",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 12, 0),
@@ -301,8 +310,8 @@ class SalesDashboard(pn.viewable.Viewer):
         )
 
         self._table_section = pn.ui.Paper(
-            pn.Column(
-                pn.Row(
+            pn.ui.Column(
+                pn.ui.Row(
                     pn.ui.Typography("Sales summary", variant="h6"),
                     pn.layout.HSpacer(),
                     self._selection_badge,
@@ -311,7 +320,7 @@ class SalesDashboard(pn.viewable.Viewer):
                 ),
                 pn.ui.Typography(
                     "Select rows to filter the charts above.",
-                    sx={"color": "text.secondary", "fontSize": 13, "mb": 1},
+                    sx={"color": "text.secondary", "fontSize": "0.8rem", "mb": 1},
                 ),
                 self._table,
                 sizing_mode="stretch_width",
@@ -577,8 +586,8 @@ class SalesDashboard(pn.viewable.Viewer):
             sizing_mode="stretch_width",
         )
 
-        main_content = pn.Column(
-            pn.Row(pn.layout.HSpacer(), self._actions, sizing_mode="stretch_width"),
+        main_content = pn.ui.Column(
+            pn.ui.Row(pn.layout.HSpacer(), self._actions, sizing_mode="stretch_width"),
             self._empty_alert,
             kpi_row,
             self._charts_section,
@@ -592,9 +601,9 @@ class SalesDashboard(pn.viewable.Viewer):
             sidebar=[
                 pn.ui.Typography("Filters", variant="h6", sx={"mb": 1}),
                 self._date_picker,
-                pn.layout.Divider(margin=(16, 0)),
+                pn.ui.Divider(margin=(16, 0)),
                 self._region_filter,
-                pn.layout.Divider(margin=(16, 0)),
+                pn.ui.Divider(margin=(16, 0)),
                 self._product_filter,
             ],
             sidebar_width=260,

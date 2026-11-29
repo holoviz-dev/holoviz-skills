@@ -14,7 +14,11 @@ Run: panel serve examples/wizard.py --dev --show
 import panel as pn
 import param
 
-pn.extension(throttled=True)
+INTER_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+
+pn.extension(throttled=True, css_files=[INTER_CSS])
+
+SANS = "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
 
 # Professional theme - refined navy/teal palette
 THEME_CONFIG = {
@@ -25,7 +29,7 @@ THEME_CONFIG = {
             "success": {"main": "#2e7d6f"},
         },
         "typography": {
-            "fontFamily": "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            "fontFamily": SANS,
             "h4": {"fontWeight": 600, "letterSpacing": "-0.02em"},
             "h5": {"fontWeight": 600, "letterSpacing": "-0.01em"},
             "body1": {"lineHeight": 1.6},
@@ -51,7 +55,7 @@ THEME_CONFIG = {
             "success": {"main": "#4db6a4"},
         },
         "typography": {
-            "fontFamily": "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+            "fontFamily": SANS,
             "h4": {"fontWeight": 600, "letterSpacing": "-0.02em"},
             "h5": {"fontWeight": 600, "letterSpacing": "-0.01em"},
             "body1": {"lineHeight": 1.6},
@@ -120,7 +124,7 @@ class FilingStatusStep(WizardStep):
     title = param.String(default="Filing Status")
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography(
                 "What is your filing status?", variant="h4", sx={"fontWeight": 700, "mb": 1}
             ),
@@ -169,7 +173,7 @@ class IncomeStep(WizardStep):
         self.complete = (self.wages + self.interest) > 0
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography(
                 "What did you earn this year?", variant="h4", sx={"fontWeight": 600, "mb": 1}
             ),
@@ -178,7 +182,7 @@ class IncomeStep(WizardStep):
                 "We'll use this to calculate your tax bracket.",
                 sx={"color": "text.secondary", "mb": 4},
             ),
-            pn.Column(
+            pn.ui.Column(
                 pn.ui.Typography("W-2 Wages", sx={"fontWeight": 500, "mb": 1}),
                 pn.ui.FloatInput.from_param(
                     self.param.wages,
@@ -188,12 +192,12 @@ class IncomeStep(WizardStep):
                 ),
                 pn.ui.Typography(
                     "From Box 1 of your W-2 form",
-                    sx={"color": "text.secondary", "fontSize": 13, "mt": 0.5},
+                    sx={"color": "text.secondary", "fontSize": "0.8rem", "mt": 0.5},
                 ),
                 sizing_mode="stretch_width",
                 margin=(0, 0, 24, 0),
             ),
-            pn.Column(
+            pn.ui.Column(
                 pn.ui.Typography("Interest & Dividends", sx={"fontWeight": 500, "mb": 1}),
                 pn.ui.FloatInput.from_param(
                     self.param.interest,
@@ -203,7 +207,7 @@ class IncomeStep(WizardStep):
                 ),
                 pn.ui.Typography(
                     "From 1099-INT and 1099-DIV forms",
-                    sx={"color": "text.secondary", "fontSize": 13, "mt": 0.5},
+                    sx={"color": "text.secondary", "fontSize": "0.8rem", "mt": 0.5},
                 ),
                 sizing_mode="stretch_width",
             ),
@@ -264,7 +268,7 @@ class DeductionsStep(WizardStep):
             self._deduction_details.update(self._standard_info)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography(
                 "Choose your deduction", variant="h4", sx={"fontWeight": 600, "mb": 1}
             ),
@@ -304,15 +308,15 @@ class ReviewStep(WizardStep):
             deduction_amount = deductions.itemized_amount
         taxable = max(0, total_income - deduction_amount)
 
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Review your return", variant="h4", sx={"fontWeight": 600, "mb": 1}),
             pn.ui.Typography(
                 "Please confirm your information before submitting.",
                 sx={"color": "text.secondary", "mb": 3},
             ),
             pn.ui.Paper(
-                pn.Column(
-                    pn.Row(
+                pn.ui.Column(
+                    pn.ui.Row(
                         pn.ui.Typography(
                             "Filing Status", sx={"color": "text.secondary", "minWidth": 140}
                         ),
@@ -320,19 +324,19 @@ class ReviewStep(WizardStep):
                             filing.filing_status or "Not selected", sx={"fontWeight": 500}
                         ),
                     ),
-                    pn.Row(
+                    pn.ui.Row(
                         pn.ui.Typography(
                             "W-2 Wages", sx={"color": "text.secondary", "minWidth": 140}
                         ),
                         pn.ui.Typography(f"${income.wages:,.2f}", sx={"fontWeight": 500}),
                     ),
-                    pn.Row(
+                    pn.ui.Row(
                         pn.ui.Typography(
                             "Interest Income", sx={"color": "text.secondary", "minWidth": 140}
                         ),
                         pn.ui.Typography(f"${income.interest:,.2f}", sx={"fontWeight": 500}),
                     ),
-                    pn.Row(
+                    pn.ui.Row(
                         pn.ui.Typography(
                             "Deduction", sx={"color": "text.secondary", "minWidth": 140}
                         ),
@@ -341,8 +345,8 @@ class ReviewStep(WizardStep):
                             sx={"fontWeight": 500},
                         ),
                     ),
-                    pn.layout.Divider(margin=(16, 0)),
-                    pn.Row(
+                    pn.ui.Divider(margin=(16, 0)),
+                    pn.ui.Row(
                         pn.ui.Typography("Taxable Income", sx={"fontWeight": 600, "minWidth": 140}),
                         pn.ui.Typography(
                             f"${taxable:,.2f}", sx={"fontWeight": 600, "color": "primary.main"}
@@ -405,7 +409,6 @@ class TaxWizard(pn.viewable.Viewer):
         self._alert = pn.ui.Alert(
             object="",
             severity="warning",
-            variant="outlined",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 16, 0),
@@ -418,13 +421,11 @@ class TaxWizard(pn.viewable.Viewer):
         self._next_btn = pn.ui.Button(
             label="Continue", icon="arrow_forward", variant="contained", color="primary"
         )
-        self._nav_row = pn.Row(
+        self._nav_row = pn.ui.Row(
             self._back_btn, pn.layout.HSpacer(), self._next_btn, sizing_mode="stretch_width"
         )
         self._content = pn.pane.Placeholder(sizing_mode="stretch_width", min_height=420, margin=20)
-        self._step_text = pn.ui.Typography(
-            f"Step 1 of {len(self._steps)}", sx={"color": "primary.contrastText"}
-        )
+        self._step_text = pn.ui.Typography(f"Step 1 of {len(self._steps)}", sx={"color": "inherit"})
 
         # Wire up events and syncs
         self._stepper.param.watch(self._on_stepper, "active")
@@ -490,7 +491,7 @@ class TaxWizard(pn.viewable.Viewer):
             self._back_btn.visible = False
             self._alert.visible = False
             self._content.update(
-                pn.Column(
+                pn.ui.Column(
                     pn.ui.Typography(
                         "Your return has been submitted!",
                         variant="h4",
@@ -536,34 +537,29 @@ class TaxWizard(pn.viewable.Viewer):
             self._update_controls()
 
     def _build_page(self):
+        # Help text and one button are not controls, so they sit under the card instead of
+        # opening a near-empty sidebar.
+        help_section = pn.ui.Column(
+            pn.ui.Typography(
+                "Questions about filing? Visit our FAQ or contact support.",
+                sx={"color": "text.secondary", "fontSize": "0.8rem"},
+            ),
+            pn.ui.Tooltip(
+                pn.ui.Button(label="View FAQ", icon="help_outline", variant="text"),
+                title="Browse frequently asked questions about filing",
+            ),
+            margin=(16, 0, 0, 0),
+        )
         return pn.ui.Page(
             title="Tax Wizard",
             header=[self._step_text],
-            sidebar=[
-                pn.ui.Typography("Need Help?", variant="h6", sx={"mb": 1}),
-                pn.ui.Typography(
-                    "Have questions about filing? Visit our FAQ or contact support.",
-                    sx={"color": "text.secondary", "fontSize": 13},
-                ),
-                pn.ui.Tooltip(
-                    pn.ui.Button(
-                        label="View FAQ",
-                        icon="help_outline",
-                        variant="outlined",
-                        sizing_mode="stretch_width",
-                        margin=(15, 10, 0, 10),
-                    ),
-                    title="Browse frequently asked questions about filing",
-                ),
-            ],
-            sidebar_width=280,
             theme_config=THEME_CONFIG,
             main=[
                 pn.ui.Container(
-                    pn.Column(
+                    pn.ui.Column(
                         self._stepper,
                         pn.ui.Paper(
-                            pn.Column(
+                            pn.ui.Column(
                                 self._alert,
                                 self._content,
                                 self._nav_row,
@@ -573,6 +569,7 @@ class TaxWizard(pn.viewable.Viewer):
                             sx={"p": 5, "mt": 2},
                             sizing_mode="stretch_width",
                         ),
+                        help_section,
                         sizing_mode="stretch_width",
                         margin=(40, 0, 0, 0),
                     ),

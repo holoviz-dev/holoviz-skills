@@ -14,10 +14,11 @@ Agentic workflow for developing and debugging Panel apps. For agents with shell 
 - [Screenshotting with Playwright](#screenshotting-with-playwright)
   - [When to Screenshot](#when-to-screenshot)
 - [Common Errors](#common-errors)
+  - [Screenshot shows a loading spinner](#screenshot-shows-a-loading-spinner)
 
 ## Development Loop
 
-0. **Preflight** the code before the first serve: run the `preflight.py` script that ships in this skill's `scripts/` directory, resolved relative to wherever you read this file from (skills are installed at different paths per tool, e.g. `.claude/skills/developing-with-holoviz/skills/panel/scripts/preflight.py` — don't assume it's reachable via a bare relative path from the app's own working directory). This is a static, dependency-free check for the mechanical anti-patterns already documented in [Reviewing Panel Apps](reviewing-panel-apps.md) and [Troubleshooting](troubleshooting-panel-apps.md) — flicker-causing `@param.depends` returns, `from_param` before `super()`, missing `pn.io.hold()`, mutated params, `Radio*Group` defaults, missing `throttled`. It costs nothing and catches most bugs before a server is even running, so run it before spending a log-tail cycle or a screenshot on something greppable. `scripts/test_preflight.py` is the check suite for the linter itself, built from this doc's own WRONG/CORRECT pairs — `cd` into `scripts/` and run `python test_preflight.py` (no pytest required) after editing any check in `preflight.py`.
+0. **Preflight** the code before the first serve: run the `preflight.py` script that ships in this skill's `scripts/` directory, resolved relative to wherever you read this file from (skills are installed at different paths per tool, e.g. `.claude/skills/developing-with-holoviz/skills/panel/scripts/preflight.py` — don't assume it's reachable via a bare relative path from the app's own working directory). This is a static, dependency-free check for the mechanical anti-patterns already documented in [Reviewing Panel Apps](reviewing-panel-apps.md) and [Troubleshooting](troubleshooting-panel-apps.md) — recreated layouts from `@param.depends` methods or bound functions (`FLICKER_RECREATED_LAYOUT`), `watch=True` methods that return content (`WATCH_RETURNS_VALUE`), `self.param` references before `super().__init__()` (`FROM_PARAM_BEFORE_SUPER`), 3+ ungrouped property writes (`MISSING_HOLD`), in-place param mutation (`MUTATING_PARAM_METHOD`, `MUTATING_PARAM_ITEM`, `MUTATING_PARAM_AUGASSIGN`), single-select widgets bound to `None` (`RADIO_DEFAULT_NONE`), and sliders without `throttled` (`MISSING_THROTTLED`). It costs nothing and catches most bugs before a server is even running, so run it before spending a log-tail cycle or a screenshot on something greppable. `scripts/test_preflight.py` is the test suite for the linter itself, built from this doc's own WRONG/CORRECT pairs — run `pytest scripts/test_preflight.py` (or `pixi run test-panel-scripts` in the holoviz-skills repo) after editing any check in `preflight.py`.
 1. **Serve** the app once with logs captured to a file — the `--dev` flag auto-reloads on file changes, so you don't restart per edit
 2. **Edit** the code to fix issues
 3. **Check logs** for Python errors after each edit (tracebacks show invalid params and valid options) — this is fast and cheap, so do it every iteration
@@ -41,7 +42,7 @@ If [panel-live-server](#verifying-with-panel-live-server) is connected, use its 
 | `screenshot(code=…)` | you, image | Checking your own draft. Renders and returns the PNG **privately** — nothing reaches the user, so iterate here as many rounds as needed. |
 | `show(code=…, name=…)` | the user, live URL | Finished work only. Validates, renders, returns a URL to present as a Markdown link. |
 
-`show` is a handoff, not a verification step. Don't call it to obtain a `snippet_id` to screenshot — that parades every draft past the user. Use `screenshot(code=…)` while iterating, then `show` once. (`screenshot(snippet_id=…)` answers a follow-up about something already shown.)
+`show` is a handoff, not a verification step. Don't call it to obtain a `snippet_id` to screenshot — that parades every draft past the user. Use `screenshot(code=…)` while iterating; it reports a `draft_id` alongside the image. For small fixes, `edit(snippet_id=<draft_id>, old_str=…, new_str=…)` changes the draft in place instead of resending the whole snippet, and `screenshot(draft_id=…)` re-renders it. When it looks right, hand it over with `show(draft_id=…)` rather than pasting the code into `show` again, so the user gets exactly what you checked. (`screenshot(snippet_id=…)` answers a follow-up about something already shown.)
 
 Two rules for choosing between the other two:
 
@@ -171,9 +172,11 @@ def _ensure_expensive(self, force):
 Re-measure after each change, and keep the number the way you keep the logs clean. Two
 things distort the reading:
 
-- **`--dev` reloads are warm.** A reload re-executes the module, so `@pn.cache` entries and
-  module-level data are rebuilt — but the OS file cache and any live HTTP session are not
-  cold. Measure a true cold start with the script above, or a plain `panel serve`.
+- **`--dev` reloads are warm.** A reload re-executes the module, so module-level data is
+  rebuilt, but `@pn.cache` entries survive: they live in process-global state keyed by file
+  path and function name, so the reloaded function hits the old cache. The OS file cache and
+  any live HTTP session are warm too. Measure a true cold start with the script above in a
+  fresh process, or restart `panel serve`.
 - **Network-bound loads vary run to run.** Time them apart from computation so one unlucky
   fetch doesn't get misread as slow code.
 
@@ -185,7 +188,7 @@ Before reaching for a screenshot, run `scripts/layout_lint.py` against the serve
 python scripts/layout_lint.py http://localhost:5007/app_name
 ```
 
-It checks viewport overflow, touch targets under 44px, WCAG text contrast under 4.5:1, unintentional element overlap, siblings that should share a left edge but don't, and font-size sprawl (informational). Exits 0 with no output if clean; otherwise prints one line per violation, e.g. `[768px] [TOUCH_TARGET_TOO_SMALL] ...`. Resolve the script path the same way as `preflight.py` — relative to wherever this file was read from, not the app's own working directory. `scripts/test_layout_lint.py` is its check suite, built the same way as `test_preflight.py` (hand-built WRONG/CORRECT fixtures) — run from inside `scripts/`.
+It walks into Panel's shadow roots and checks viewport overflow, touch targets under 44x44px or thinner than 24px, WCAG text contrast under 4.5:1 (compositing semi-transparent colors), unintentional element overlap, siblings that should share a left edge but don't, and font-size sprawl (informational). If clean it prints `layout_lint: clean (N widths checked)` and exits 0; otherwise it prints one line per violation, e.g. `[768px] [TOUCH_TARGET_TOO_SMALL] ...`, and exits 1. Resolve the script path the same way as `preflight.py` — relative to wherever this file was read from, not the app's own working directory. `scripts/test_layout_lint.py` is its test suite, built the same way as `test_preflight.py` (hand-built WRONG/CORRECT fixtures, including shadow-DOM ones) — run it with `pytest`.
 
 This is the DOM-as-text replacement for the majority of what a screenshot is otherwise needed for: geometry and contrast are numbers, not judgment calls, so read them directly instead of looking at a picture. What it does **not** replace: hierarchy, whitespace rhythm, whether the page reads as an untouched template — anything requiring taste rather than a threshold. Reach for a screenshot ([below](#screenshotting-with-playwright)) for those.
 
@@ -240,7 +243,7 @@ Screenshots are the expensive step — each one launches a headless browser and 
 Take a screenshot of a running Panel app to review layout without manual browser interaction:
 
 ```python
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
@@ -248,8 +251,9 @@ with sync_playwright() as p:
     page.goto("http://localhost:5007/app_name", wait_until="networkidle")
     # defer_load / loading_indicator (and any pane with loading=True) overlay a
     # spinner on a grey box until content renders — a fixed sleep races it and
-    # captures the spinner. Wait for every Panel loading overlay to clear.
-    page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=30000)
+    # captures the spinner. Wait for every Panel loading overlay to clear; a
+    # locator pierces the shadow roots where nested panes render.
+    expect(page.locator(".pn-loading")).to_have_count(0, timeout=30000)
     page.wait_for_timeout(300)  # brief settle for final paint
     page.screenshot(path="/tmp/screenshot.png")
     browser.close()
@@ -260,14 +264,14 @@ Don't rely on a fixed `wait_for_timeout` for render — it's the usual cause of 
 For multi-step flows, use `wait_until` from `panel.tests.util` to wait for state changes instead of fixed timeouts:
 
 ```python
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from panel.tests.util import wait_until
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.goto("http://localhost:5007/app_name", wait_until="networkidle")
-    page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=30000)
+    expect(page.locator(".pn-loading")).to_have_count(0, timeout=30000)
     page.screenshot(path="/tmp/step1.png")
 
     # Wait for button to be enabled before clicking
@@ -275,7 +279,7 @@ with sync_playwright() as p:
     page.click("text=Continue")
 
     # Wait for the next step to finish rendering (spinner cleared) before capture
-    page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=30000)
+    expect(page.locator(".pn-loading")).to_have_count(0, timeout=30000)
     page.screenshot(path="/tmp/step2.png")
 
     browser.close()
@@ -308,11 +312,11 @@ Init-ordering failures (`on_init` `AttributeError`; the "widgets move but nothin
 
 ### Screenshot shows a loading spinner
 
-A grey box with a spinner (often over a chart) means the capture beat the render — you waited on a fixed `wait_for_timeout` instead of the app's actual loading state. `defer_load=True`, `loading_indicator=True`, and any pane with `loading=True` add the `pn-loading` class to an overlay while content renders, then remove it once done. Wait for that to clear rather than guessing a duration:
+A grey box with a spinner (often over a chart) means the capture beat the render — you waited on a fixed `wait_for_timeout` instead of the app's actual loading state. `defer_load=True`, `loading_indicator=True`, and any pane with `loading=True` add the `pn-loading` class to an overlay while content renders, then remove it once done. Wait for that to clear rather than guessing a duration. Use a Playwright locator, not `document.querySelector`: most Panel components render inside shadow roots, which `querySelector` doesn't search, so it returns "no spinner" while a nested pane is still loading.
 
 ```python
 page.goto(url, wait_until="networkidle")
-page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=30000)
+expect(page.locator(".pn-loading")).to_have_count(0, timeout=30000)
 ```
 
 For plots that draw to a `<canvas>` (Bokeh/HoloViews), `page.wait_for_selector("canvas")` is another good signal. Raise the timeout when the data source is slow.

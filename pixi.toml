@@ -75,6 +75,9 @@ pytest = "*"
 [feature.dev.tasks]
 lab = { cmd = "jupyter lab", description = "Launch JupyterLab" }
 test-cli = { cmd = "pytest tests", description = "Run the holoviz-skills CLI tests" }
+test-panel-scripts = { cmd = "pytest developing-with-holoviz/skills/panel/scripts", depends-on = [
+    "_docs-setup",
+], description = "Run the panel skill's preflight.py and layout_lint.py tests" }
 
 # =================== LINT ====================
 

@@ -14,7 +14,7 @@ Test custom Panel components in a real browser with Playwright.
 
 - `serve_component(page, component)` — serves component, navigates browser. Returns `(msgs, port)`.
 - `wait_until(fn, page, timeout=5000)` — polls callback until it returns `True` or times out. Essential for JS → Python sync.
-- `async_wait_until(fn, page, timeout=5000)` — async version for async tests.
+- `async_wait_until(fn, page, timeout=10000)` — async version for async tests (note the longer default).
 
 ### wait_until
 
@@ -45,7 +45,7 @@ from panel.custom import JSComponent
 from panel.tests.util import serve_component, wait_until
 from playwright.sync_api import expect
 
-pytestmark = pytest.mark.ui
+pytestmark = pytest.mark.ui  # register in pytest config: markers = ["ui: browser tests"]
 
 DEFAULT_TIMEOUT = 2_000
 LOAD_TIMEOUT = 5_000
@@ -140,16 +140,19 @@ def test_bidirectional_sync(page):
 
 ## External Resources
 
-Components loading CDN libraries need longer timeouts and explicit dimensions:
+Components loading CDN libraries need longer timeouts and explicit dimensions
+(`ModelViewer` stands in for your own component):
 
 ```python
 def test_external_resource(page):
-    viewer = ModelViewer(src="https://example.com/model.glb", style={"min-height": "400px"})
+    viewer = ModelViewer(src="https://example.com/model.glb", styles={"min-height": "400px"})
     serve_component(page, viewer)
     expect(page.locator("#model-viewer")).to_be_visible(timeout=5_000)
 ```
 
 ## Running Tests
+
+`-n auto` needs `pytest-xdist` installed.
 
 ```bash
 pytest path/to/test_file.py -n auto        # parallel (recommended)

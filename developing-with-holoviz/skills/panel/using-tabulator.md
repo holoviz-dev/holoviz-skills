@@ -41,8 +41,6 @@ Wire sidebar widgets directly as table filters — Tabulator watches widget valu
 region_filter = pn.ui.CheckBoxGroup(value=list(REGIONS), options=REGIONS)
 product_filter = pn.ui.CheckBoxGroup(value=list(PRODUCTS), options=PRODUCTS)
 
-# Must be called AFTER table has data (value is set),
-# otherwise raises AttributeError: 'NoneType' has no attribute 'columns'
 table.add_filter(region_filter, "Region")
 table.add_filter(product_filter, "Product")
 ```

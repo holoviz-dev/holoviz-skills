@@ -8,7 +8,7 @@ Build `panel.ui` apps: what differs from plain Panel, `Page` structure, layouts,
 
 - [Lookup](#lookup) — where to find `panel.ui` documentation
 - [Key Differences from Panel](#key-differences-from-panel)
-- [Page](#page) — incl. [header / AppBar color](#page-header-appbar-color)
+- [Page](#page) — incl. [header color](#page-header-color)
 - [Layouts](#layouts)
 - [Component Gotchas](#component-gotchas)
 
@@ -58,31 +58,37 @@ class MyApp(pn.viewable.Viewer):
 
 ## Page
 
-- For a flat script, `pn.extension(template="page")` creates a global `Page` (`pn.state.template`); add to it with `.servable(target=...)`, where targets are `"main"` (default), `"sidebar"`, `"header"` and `"contextbar"`. There is no `"modal"`; use `pn.ui.Dialog`. Don't also call `.servable()` on a `Page` you built yourself. In a `Viewer` app build the `Page` explicitly as below.
+- For a flat script, `pn.extension(template="page")` creates a global `Page` (`pn.state.template`); add to it with `.servable(target=...)`, where targets are `"main"` (default), `"sidebar"`, `"header"`, `"contextbar"` and `"rail"`. There is no `"modal"`; use `pn.ui.Dialog`. Don't also call `.servable()` on a `Page` you built yourself. In a `Viewer` app build the `Page` explicitly as below.
 - Title goes in `Page.title` — don't repeat in `main`.
-- `Page.sidebar`, `Page.main`, `Page.header` require lists — not bare components or `list(layout)`.
+- `Page.sidebar`, `Page.main`, `Page.header` require lists — a bare component raises `ValueError`. Pass `[layout]`, not `list(layout)`, which drops the layout (and its styling) and keeps only its children.
 - Don't add `ThemeToggle` — built in.
 - `header` is a single toolbar row — buttons, indicators, nav links only.
 - Add `margin=10` to outer `main` layouts so they stand out from sidebar.
 - Only use a sidebar when there are multiple control widgets. For a single selector, use inline `RadioButtonGroup` or `Select` in the main area with `pn.ui.Container` — avoids wasting viewport on a near-empty sidebar.
 - Sidebar order: logo → description → widgets → docs.
-- **Page not rendering (no header/sidebar)**: gating the `Page` construction/return on `if pn.state.served:` inside `__panel__` is a bug: the guard is **always** `False` there, even under `panel serve`, so you silently get the blank/fallback layout with no top bar. `pn.state.served` checks whether its *immediate caller's* module is the served script, and it is Panel that calls `__panel__`, not your module. Always build the `Page` once in `__init__` (e.g. `self._page = pn.ui.Page(...)`) and return it unconditionally from `__panel__` (`return self._page`). `pn.state.served` remains correct at **module level** of the served script (`if pn.state.served: App().servable()`) — see [Troubleshooting](troubleshooting-panel-apps.md#pnuipage-renders-blank-no-headersidebar).
+- **Page not rendering (no header/sidebar)**: don't gate the `Page` construction/return on `if pn.state.served:` inside `__panel__`. `pn.state.served` checks whether the module whose code reads it is the served script (it inspects the calling frame's module globals), so it is `False` whenever the `Viewer` class lives in an imported module, even under `panel serve`, and the app silently falls back to the bare layout with no top bar. Build the `Page` once in `__init__` (`self._page = pn.ui.Page(...)`) and return it unconditionally from `__panel__`. `pn.state.served` is reliable at **module level** of the served script (`if pn.state.served: App().servable()`); see [Troubleshooting](troubleshooting-panel-apps.md#pnuipage-renders-blank-no-headersidebar).
 
 ```python
 # ✅ Lists
 pn.ui.Page(sidebar=[widget1, widget2], main=[content])
 
-# ❌ Bare component — fails silently
+# ❌ Bare component — ValueError: Children parameter 'Page.main' must be a list
 pn.ui.Page(sidebar=widget1, main=content)
 ```
 
-### Page header / AppBar color
+### Page header color
 
-The `Page` header is an MUI `AppBar color="primary"`. If `theme_config` sets no
-`palette.primary.main`, it falls back to a hardcoded blue (`#0072b5`) with a white title — which
-clashes with a dark app. Either set `palette.primary.main`, or override the header directly via the
-`.header` class (use this when you want the header a different color from the brand primary, e.g. a
-dark panel tone):
+The `Page` header is an MUI `AppBar` coloured by `header_color`, which defaults to `"primary"`.
+If `theme_config` sets no `palette.primary.main`, that is a hardcoded blue (`#0072b5`) with a white
+title, which clashes with a dark app. Set `palette.primary.main`, or pass `header_color="paper"` for
+a header in the paper/background tone that follows light and dark mode:
+
+```python
+pn.ui.Page(header_color="paper", ...)
+```
+
+Only when you need a specific colour that is neither primary nor paper, override the `.header`
+class directly:
 
 ```python
 pn.ui.Page(
@@ -144,7 +150,7 @@ pn.ui.Page(
 - `pn.layout.HSpacer()` pushes items left/right in a Row
 - `pn.layout.VSpacer()` pushes items top/bottom in a Column
 - Always set `sizing_mode` on components unless intentionally fixed-size; fixed default widths are why widgets "aren't responsive".
-- Use `margin` to prevent widgets touching container edges (default margins often suffice). Default margins are inconsistent (most `10`; `Typography` `(5,10)`; `Chip`/`Avatar`/containers `0`), so loose text/buttons won't align with margin-0 `Grid`/`Paper` blocks — pick one baseline.
+- Use `margin` to prevent widgets touching container edges (default margins often suffice). Widgets and panes (`Button`, `TextInput`, `Chip`, `Avatar`, `Typography`, …) default to `(5, 10)`, layouts (`Column`, `Row`, `Paper`, `Grid`, `Container`, `Card`, `Alert`) to `0`, so loose text/buttons won't align with margin-0 `Grid`/`Paper` blocks — pick one baseline.
 - Align a whole body: make each section an item of ONE `Grid(container=True, spacing=2)` with children `margin=0` — shared padding aligns them and `spacing` makes the gaps (also stops cards touching):
 
   ```python
@@ -154,11 +160,11 @@ pn.ui.Page(
   ```
 
 - Slider thumb hits the edge → add horizontal margin, e.g. `margin=(10, 20)`.
-- Mixed-height rows: `align="center"`; set gaps with `sx={"gap": "12px"}`, not per-item margins.
-  `align` is a **Panel** parameter on the layout and defaults to `"start"`; it sets the flex
-  alignment on the container, so it beats `sx={"alignSelf": "center"}` on the child. Reaching
-  for `alignSelf` first is the usual reason a short label still sits high against taller
-  buttons.
+- Mixed-height rows: set `align="center"` on the shorter *children*, not on the Row (it has no effect there); set gaps with `sx={"gap": "12px"}`, not per-item margins.
+  `align` is a **Panel** parameter on each child and defaults to `"start"`; it sets
+  `align-self` on the child's outer host, so it beats `sx={"alignSelf": "center"}` inside the
+  component. Reaching for `alignSelf` first is the usual reason a short label still sits high
+  against taller buttons.
 
 ### Components
 
@@ -193,12 +199,11 @@ pn.ui.Page(
   `"{value:0,0}"` looks plausible next to Bokeh's formatters and raises `ValueError`.
 - `Tabulator`: use `"materialize"` theme, not `"material"`.
 - `Box` → `Column`, `TextField` → `TextInput` (neither exists).
-- `Chip`: use `label=`, not `object=` (deprecated). Chips default to `margin=10`, which blows out tight stacked layouts — set `margin=0` when packing several together. Translucent-pill look: `sx={"color": c, "backgroundColor": f"{c}22"}`.
-- `Accordion` header text: the title renders as a Typography *inside* the summary, so a rule on `.MuiAccordionSummary-root` won't reach it. Target the content to restyle the label: `sx={"& .MuiAccordionSummary-content *": {"fontSize": "13px", "color": "#6d5cff"}}`.
-- `RadioButtonGroup`/`CheckButtonGroup` are MUI `ToggleButtonGroup`s, so they take **no
-  `variant`** ([why, and the other params that surprise](troubleshooting-panel-apps.md#typeerror-unexpected-keyword-argument-panelui-params-arent-universal))
-  — only `color`, `size`, `orientation`, `disabled`, `label`, `sx`. In a sidebar go vertical,
-  and get borders from `sx`:
+- `Chip`: use `label=`, not `object=` (deprecated). Chips default to `margin=(5, 10)`, which spreads out tight stacked layouts — set `margin=0` when packing several together. Translucent-pill look: `sx={"color": c, "backgroundColor": f"{c}22"}`.
+- `Accordion` header text: the title renders as a Typography *inside* the summary, so a rule on `.MuiAccordionSummary-root` won't reach it. Target the content to restyle the label: `sx={"& .MuiAccordionSummary-content *": {"fontSize": "0.8rem", "color": "#6d5cff"}}`.
+- `RadioButtonGroup`/`CheckButtonGroup` are MUI `ToggleButtonGroup`s with `variant` limited to
+  `"contained"`/`"outlined"` (the legacy `button_style` maps onto it), plus `color`, `size` and
+  `orientation`. In a sidebar go vertical, and tune borders from `sx`:
 
   ```python
   pn.ui.RadioButtonGroup.from_param(
@@ -207,8 +212,9 @@ pn.ui.Page(
   )
   ```
 
-  `CheckBoxGroup`/`RadioBoxGroup` differ again: no `orientation` and no `size` — they take
-  `inline` (`False` stacks, `True` runs horizontally). Stacked is right in a sidebar, inline
+  `CheckBoxGroup`/`RadioBoxGroup` differ: they have `size` but no `orientation` (passing it
+  raises `TypeError`) and no `variant`; they take `inline` instead (`False` stacks, `True` runs
+  horizontally). Stacked is right in a sidebar, inline
   above a wide table. With any of these four, don't add your own `Typography` label alongside —
   the widget renders its own `label` and you get the text twice.
 - Button groups (`RadioButtonGroup`, `CheckButtonGroup`) follow the same `.from_param()` after-`super()` ordering rule as any widget — see [panel/SKILL.md](SKILL.md#viewer-class-pattern) for why.
@@ -235,17 +241,6 @@ pn.ui.Page(
 
 ### Notifications
 
-Toast-style alerts that float over the page rather than living in a fixed layout slot — the right choice for transient feedback ("saved", "request failed") where an inline `Alert` would shift layout. Enable once with `pn.extension(notifications=True)` (or `pn.config.notifications = True`), then call from any callback:
-
-```python
-pn.state.notifications.success("Saved", duration=3000)
-pn.state.notifications.error("Request failed", duration=0)   # duration=0 stays until dismissed
-pn.state.notifications.info("...")
-pn.state.notifications.warning("...")
-pn.state.notifications.send("Custom", background="#ff0000", icon="local_fire_department")
-pn.state.notifications.clear()
-```
-
-The API is identical in plain Panel and `panel.ui` — no separate `panel.ui` import needed, and `pn.state.notifications.position = "top-right"` controls placement.
+Use toasts for transient feedback ("saved", "request failed") where an inline `Alert` would shift the layout. Enable once with `pn.extension(notifications=True)`, then call `pn.state.notifications.success("Saved", duration=3000)` (likewise `error`/`info`/`warning`; `duration=0` stays until dismissed) from any callback. The API is the same as plain Panel's ([Notifications reference](https://panel.holoviz.org/reference/global/Notifications.html)).
 
 **Gotcha — threading:** under `pn.extension(nthreads=...)`, calling a `pn.state.notifications.*` method from code running on a worker thread can silently stop executing the rest of that callback with no error surfaced (server and other callbacks keep running; only that one callback goes dark). If a callback that fires a notification stops having its later side effects apply once threading is enabled, this is the first thing to suspect — move the notification call off the threaded path, or verify the specific call actually completes.

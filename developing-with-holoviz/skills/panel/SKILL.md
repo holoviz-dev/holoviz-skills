@@ -2,7 +2,7 @@
 name: panel
 description: Build interactive dashboards, tools, and data apps with HoloViz Panel. Use when the user needs widgets, layouts, templates, or reactive server-side Python web applications. Do not use for standalone plots without widgets (use hvPlot).
 metadata:
-  version: "2026.11.12"
+  version: "2026.11.29"
   author: holoviz
 ---
 
@@ -26,9 +26,7 @@ Use a `pn.viewable.Viewer` class to structure any app that holds state or will g
 
 ## Lookup
 
-Fetch Panel docs as markdown, not HTML: prefix any Panel doc path with `/markdown/` and change `.html`/`.ipynb` to `.md` (also for links found inside pages), e.g `https://panel.holoviz.org/markdown/tutorials/basic/build_dashboard.md`. If the result is empty, the page moved — use the `llms.txt` index: `https://panel.holoviz.org/llms.txt`.
-
-- Anything else: web-search `https://panel.holoviz.org/search.html?q=<topic>`, then convert the `.html` hit to its `/markdown/…​.md` URL.
+Fetch Panel docs as markdown, not HTML: prefix any Panel doc path with `/markdown/` and change `.html`/`.ipynb` to `.md` (also for links found inside pages), e.g `https://panel.holoviz.org/markdown/tutorials/basic/build_dashboard.md`. If the result is empty, the page moved — use the `llms.txt` index: `https://panel.holoviz.org/llms.txt`. For anything else, web-search `https://panel.holoviz.org/search.html?q=<topic>`, then convert the `.html` hit to its `/markdown/….md` URL.
 
 ## References
 
@@ -52,9 +50,9 @@ Read these for specialized topics. Each is a standalone document you can load on
 ## Viewer Class Pattern
 
 - Recreating panes or layouts inside `@param.depends` causes flickering. Create them once in `__init__`, bind to reactive content.
-- **`super().__init__()` ordering matters, in two opposite directions.** Panes/placeholders an `on_init=True` watcher references must be created *before* `super().__init__(**params)` (else `AttributeError` during init). But `.from_param()` widgets must be created *after* it: made before super, the widget binds to the *class* parameter, so moving it writes the class default (every later instance and session starts from that value), param→widget sync breaks, and `@param.depends`/`.watch()` callbacks never fire — so dependent plots silently never update. This is the usual cause of a "widgets move but nothing updates" app. Narrowing a `Selector`'s `.objects` from data also belongs after `super()`, for a different reason: Param only hands out a per-instance copy of the parameter once initialized, so doing it earlier mutates the shared class parameter and every other instance sees it. Rule of thumb: bare panes before `super()`, `from_param` widgets and `.objects` narrowing after. When a `from_param` widget is *also* what an `on_init=True` watcher swaps in, the two halves collide — drop `on_init` and call the updater explicitly at the end of `__init__` (see `examples/wizard.py`'s `DeductionsStep`).
+- **`super().__init__()` ordering matters, in two opposite directions.** Panes/placeholders an `on_init=True` watcher references must be created *before* `super().__init__(**params)` (else `AttributeError` during init). But anything that references `self.param.*` must be created *after* it. Before `super()`, `self.param.x` resolves to the *class* parameter, so every such reference binds to the class rather than the instance: `.from_param()` widgets (moving one writes the class default, so every later instance and session starts from that value, and `@param.depends`/`.watch()` callbacks never fire), and equally `pn.bind(f, self.param.x)`, `pn.pane.Markdown(self.param.x)`, `pn.ui.TextInput(value=self.param.x)` and `disabled=self.param.disabled`, which all stay frozen at the class value when the instance changes. This is the usual cause of a "widgets move but nothing updates" app. Narrowing a `Selector`'s `.objects` from data also belongs after `super()`, for a different reason: Param only hands out a per-instance copy of the parameter once initialized, so doing it earlier mutates the shared class parameter and every other instance sees it. Rule of thumb: no `self.param.*` before `super()`; bare panes may go before it, `from_param` widgets, parameter references and `.objects` narrowing after. When a `from_param` widget is *also* what an `on_init=True` watcher swaps in, the two halves collide — drop `on_init` and call the updater explicitly at the end of `__init__` (see `examples/wizard.py`'s `DeductionsStep`).
 - Use `pn.pane.Placeholder` when the content type varies (string → plot → widget). Swap with `.update()` or `.object =`.
-- Implement `__panel__` to return the layout. When served, wrap in `pn.ui.Page` (see [Using Panel UI](using-panel-ui.md)); otherwise return the bare component.
+- Implement `__panel__` to return the layout. For the top-level app, build the `pn.ui.Page` once in `__init__` and return it from `__panel__` (see [Using Panel UI](using-panel-ui.md)); don't gate it on `pn.state.served`.
 - **Shared UI state**: Add a param (`disabled`, `loading`, `visible`) to a base class and bind widgets to it (e.g., `disabled=self.param.disabled`). Set once to update all widgets — useful for form submit, loading states, or toggling visibility.
 - **Organize `__init__`**: Separate component instantiation from wiring (respecting the `super()` ordering rule above), then group `on_click`, `pn.bind`, and `.watch()` calls together. Makes it clear what exists vs. how it's connected.
 - **Method naming**: `_on_*` for event handlers (`_on_click`, `_on_submit`), `_update_*` for watchers that sync state (`_update_view`, `_update_button_state`), `_sync_*` for bidirectional syncs.
@@ -168,15 +166,13 @@ For new apps, use `pn.ui.Page` from `panel.ui` (see [Using Panel UI](using-panel
 
 ## Serving Workflow
 
-- **Preflight before the first serve**: `python <skill-dir>/scripts/preflight.py app.py` — a stdlib-only AST lint for the mechanical anti-patterns this skill documents (flicker-causing `@param.depends` returns, `from_param` before `super()`, missing `pn.io.hold()`, mutated params, `Radio*Group` defaults, missing `throttled`). Exits 0 and prints `preflight: clean` when there's nothing to fix, or 1 with one `file:line: [CHECK_ID] message` per violation, so gate on the exit code and only read the output when it's non-zero. Resolve the script path relative to wherever you read *this* file from — skills install at different paths per tool, so a bare `scripts/preflight.py` won't resolve from the app's own working directory. It needs no server and no dependencies, so run it before spending a log cycle or a screenshot on something greppable.
-- Keep a dev server running: `panel serve app.py --dev --show`. Don't restart after edits.
-- Don't use `--autoreload` (legacy). For iterating on an app, prefer `panel serve app.py --dev --show` over `python app.py` — it auto-reloads on file changes so you don't need to restart the server after each edit.
-- `python app.py` + `.show()` is fine for a one-off quick preview (works for both standard Panel and `panel.ui` apps — it opens a browser tab via Bokeh's server), but it doesn't auto-reload, so it's not the workflow for iterating.
+- **Preflight before the first serve**: `python <skill-dir>/scripts/preflight.py app.py` — a stdlib-only AST lint for the mechanical anti-patterns this skill documents (flicker-causing `@param.depends` returns, `watch=True` methods that return a value, `from_param` before `super()`, missing `pn.io.hold()`, mutated params, `Radio*Group` defaults, missing `throttled`, among others). Exits 0 and prints `preflight: clean` when there's nothing to fix, or 1 with one `file:line: [CHECK_ID] message` per violation, so gate on the exit code and only read the output when it's non-zero. Resolve the script path relative to wherever you read *this* file from — skills install at different paths per tool, so a bare `scripts/preflight.py` won't resolve from the app's own working directory. It needs no server and no dependencies, so run it before spending a log cycle or a screenshot on something greppable.
+- Iterate against one long-running `panel serve app.py --dev --show`: it reloads on file changes, so don't restart it after edits. `--autoreload` is the legacy spelling, and `python app.py` + `.show()` is only for a one-off preview since it never reloads.
 - Once the logs are clean, `python <skill-dir>/scripts/layout_lint.py http://localhost:5007/app_name` checks the rendered DOM at three viewport widths for overflow, small touch targets, and low contrast — findings as text, before a screenshot. It needs an already-running server plus playwright. Full agentic loop: [Iterating on Panel Apps](iterating-on-panel-apps.md).
 
 ## Performance
 
-- Defer heavy components with `pn.extension(defer_load=True, loading_indicator=True)`; memoize expensive work with `@pn.cache`.
+- `pn.extension(defer_load=True, loading_indicator=True)` defers *rendered functions* (`pn.bind` and `@param.depends` output) until after the page loads, so the shell appears first; panes built directly are not deferred. Memoize expensive work with `@pn.cache`.
 - **`pn.io.hold()`**: each property assignment on a widget/pane normally triggers its own redraw. When a watcher touches 3+ properties, wrap them in `with pn.io.hold(): ...` so they collapse into a single redraw instead of one per assignment.
 
   ```python

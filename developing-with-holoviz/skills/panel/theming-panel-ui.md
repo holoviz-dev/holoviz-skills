@@ -7,12 +7,11 @@ Theme a `panel.ui` app: the `theme_config` palette, typography, web fonts, shape
 - [Styling Layers](#styling-layers)
 - [Palette](#palette)
 - [Typography](#typography)
-- [Web Fonts](#web-fonts) — why a webfont silently doesn't load, and how to verify
-- [Shape](#shape)
-- [Component Overrides](#component-overrides)
+- [Web Fonts](#web-fonts) — loading a webfont, and how to verify it loaded
+- [Shape and Component Overrides](#shape-and-component-overrides)
 - [Icons](#icons)
 - [Brand Assets](#brand-assets)
-- [Chart Theming](#chart-theming) — incl. [plot fonts](#plot-fonts-bokeh-inherits-nothing)
+- [Chart Theming](#chart-theming) — incl. [plot fonts](#plot-fonts-the-page-restyles-bokeh-text)
 - [Complete Themed Example](#complete-themed-example)
 - [Deep Dives](#deep-dives) — theming API guidance
 
@@ -55,16 +54,7 @@ theme_config = {
 }
 ```
 
-### Token Reference
-
-| Token | Use |
-|-------|-----|
-| `primary.main` | Primary brand color |
-| `primary.contrastText` | Text on primary background |
-| `text.primary` | Main text color |
-| `text.secondary` | Muted/secondary text |
-| `background.default` | Page background |
-| `background.paper` | Card/paper background |
+The same token paths work as `sx` values (`sx={"color": "text.secondary", "bgcolor": "background.paper"}`), which keeps one-off colours theme- and dark-mode-aware instead of hardcoding hex. The full token list is in [MUI's palette docs](https://mui.com/material-ui/customization/palette/).
 
 ### Accessibility
 
@@ -126,8 +116,25 @@ you add. Set `"h3": None` to disable one.
 the page renders in the fallback and looks entirely deliberate. This is the single easiest
 way to ship a "custom typography" app that has no custom typography at all.
 
-**Verify before believing it.** Render the target family next to a control that is certain to
-exist and compare the letterforms:
+**Load it into the document head with `css_files`.** Either app-wide or per Page works:
+
+```python
+FONT_CSS = "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&display=swap"
+pn.extension(css_files=[FONT_CSS])
+# or: page = pn.ui.Page(...); page.config.css_files.append(FONT_CSS)
+```
+
+`@font-face` rules registered in the document are visible inside every component's shadow
+root, so the theme's `fontFamily` then resolves. What does **not** work is loading the font
+*inside* a component: a per-component `stylesheets=[url]` (or an `@import` in one) lands in that
+component's shadow root, and browsers ignore `@font-face` declared there. `pn.config.raw_css`
+is copied into every component's shadow root too, so an `@import url(...)` there fails the same
+way.
+
+**Verify before believing it.** In the browser console (or Playwright `page.evaluate`),
+`document.fonts.check("16px 'IBM Plex Sans'")` must be `true` and the matching
+`[...document.fonts]` entries must show `status: "loaded"`. Or render the target family next to
+a control that is certain to exist and compare the letterforms:
 
 ```python
 pn.pane.HTML("""
@@ -137,22 +144,14 @@ pn.pane.HTML("""
 </div>""")
 ```
 
-If the two lines are identical, the font did not load. (`document.fonts.check()` is the other
-check, but a `<script>` in a Panel pane runs inside a shadow root, so `getElementById`
-against the document won't find your target.)
+If the two lines are identical, the font did not load.
 
-Mechanisms that were tested and did **not** deliver a Google Font into a `pn.ui.Page`:
-`pn.ui.Page.config.css_files.append(url)`, `pn.extension(css_files=[url])`, per-component
-`stylesheets=[url]`, and `pn.config.raw_css.append("@import url(...)")`. Two of those cannot
-work even in principle: Panel renders panes into **shadow roots** and `@font-face` is
-document-scoped, and an appended `@import` is ignored unless it is the *first* rule in its
-stylesheet.
-
-**So prefer system stacks.** For a dashboard the design work is done by the *contrast*
-between a sans for prose and a mono for data — not by one specific typeface. A system stack
-delivers that with no network request, no flash of unstyled text, and no chance that a
-customer's proxy blocks `fonts.googleapis.com` mid-demo. If a brand face is genuinely
-required, self-host it and confirm with the specimen test above rather than assuming.
+**Prefer system stacks unless a brand face is required.** For a dashboard the design work is
+done by the *contrast* between a sans for prose and a mono for data — not by one specific
+typeface. A system stack delivers that with no network request, no flash of unstyled text, and
+no chance that a customer's proxy blocks `fonts.googleapis.com` mid-demo. If a brand face is
+genuinely required, load it as above (self-host it for offline or locked-down deployments) and
+confirm with one of the checks rather than assuming.
 
 ### Responsive Typography
 
@@ -164,50 +163,26 @@ pn.ui.Typography("Responsive", sx={
 })
 ```
 
-## Shape
+## Shape and Component Overrides
+
+`shape.borderRadius` sets the corner radius for every component. `components` restyles every
+instance of an MUI component, keyed by its MUI name (`MuiButton`, `MuiPaper`), not the Panel class
+name, with `defaultProps` for prop defaults and `styleOverrides` for CSS per slot:
 
 ```python
 theme_config = {
-    "shape": {"borderRadius": 8}  # Default corner radius for all components
-}
-```
-
-## Component Overrides
-
-Override defaults for all instances of a component type:
-
-```python
-theme_config = {
+    "shape": {"borderRadius": 8},
     "components": {
         "MuiButton": {
             "defaultProps": {"disableRipple": True},
-            "styleOverrides": {"root": {"fontSize": "1rem"}},
+            "styleOverrides": {"root": {"textTransform": "none"}},
         },
-        "MuiPaper": {
-            "styleOverrides": {"root": {"padding": "16px"}},
-        },
-    }
+    },
 }
 ```
 
-### Variant-Based Overrides
-
-```python
-theme_config = {
-    "components": {
-        "MuiCard": {
-            "styleOverrides": {
-                "root": {
-                    "variants": [{
-                        "props": {"variant": "outlined"},
-                        "style": {"borderWidth": "3px"},
-                    }]
-                }
-            }
-        }
-    }
-}
-```
+Prefer this over repeating the same `sx` on every instance. Slot names and variant-scoped
+overrides follow [MUI's theme components docs](https://mui.com/material-ui/customization/theme-components/).
 
 ## Icons
 
@@ -245,7 +220,7 @@ pn.ui.Typography('<span class="material-icons">lightbulb</span> Idea')
 ### Logo and Favicon
 
 ```python
-pn.ui.Page.param.logo.default = "/path/to/logo.png"
+pn.ui.Page.logo = "/path/to/logo.png"
 pn.ui.Page.favicon = "/path/to/favicon.ico"
 pn.ui.Page(meta_name="My App")
 
@@ -256,12 +231,9 @@ pn.ui.Page(title="Monitor", main=[...], theme="dark", theme_toggle=False, meta_r
 
 ### Custom CSS
 
-```python
-pn.ui.Page.config.raw_css.append("body { font-family: Montserrat; }")
-```
-
-For loading a webfont, see [Web Fonts](#web-fonts) — `config.css_files` is **not** a
-reliable way to do it.
+`pn.config.raw_css` is copied into every component's shadow root, so it *can* reach MUI
+internals, but it is a global hammer keyed to generated class names. Style components with
+`theme_config` or `sx`, and load webfonts with `css_files` ([Web Fonts](#web-fonts)).
 
 ### Component Defaults
 
@@ -273,8 +245,8 @@ pn.ui.Button.param.disable_elevation.default = True
 
 ## Chart Theming
 
-Plots auto-theme when using `pn.ui.Page` or `pn.ui.ThemeToggle` — but that covers *colours*,
-not type. See [Plot Fonts](#plot-fonts-bokeh-inherits-nothing).
+Plots auto-theme under `pn.ui.Page` or `pn.ui.ThemeToggle`: colours, and the typography font
+for axis, title and legend text. See [Plot Fonts](#plot-fonts-the-page-restyles-bokeh-text).
 
 ### Categorical Palette
 
@@ -291,31 +263,35 @@ df.hvplot.scatter(x="x", y="y", color="category", cmap=colors)
 cmap = pn.ui.theme.linear_gradient("#ffffff", "#6200ea", n=256)
 ```
 
-### Plot Fonts: Bokeh inherits nothing
+### Plot Fonts: the Page restyles Bokeh text
 
-`theme_config["typography"]` reaches every MUI component and **no Bokeh figure**. Bokeh
-draws text to a canvas, outside CSS cascade, so axis labels, tick labels, legends and
-colorbars keep Bokeh's own default face while the rest of the page uses your stack. On a
-dashboard that mixes prose and plots this reads as sloppiness rather than as a choice, and
-nothing warns you. Push the stack on with a `hooks` function:
+Under `pn.ui.Page` the browser restyles every Bokeh axis, title, legend and colorbar after
+render: text takes `theme_config["typography"]["fontFamily"]` at theme-relative sizes and theme
+colours, and axis lines and ticks follow the chart style. That overrides whatever Python set on
+those models: `fontsize=`/`fontscale=` opts, a `hooks` function setting `axis_label_text_font`,
+and a theme on `hv.renderer("bokeh")` (which the HoloViews pane ignores anyway). So charts match
+the page's typeface for free, and per-plot font tweaks silently do nothing.
+
+To style them differently, set a Bokeh theme on the session document; the Page leaves every model
+type named in it alone:
 
 ```python
+from bokeh.themes import Theme
+
 SANS, MONO = "system-ui, sans-serif", "ui-monospace, monospace"
 
-def font_hook(plot, element):
-    fig = plot.state
-    for axis in fig.axis:
-        axis.axis_label_text_font = SANS      # words
-        axis.major_label_text_font = MONO     # numbers
-    for legend in fig.legend:
-        legend.label_text_font = SANS
-    for panel in fig.right:                   # colorbars live here
-        if hasattr(panel, "major_label_text_font"):
-            panel.major_label_text_font = MONO
-            panel.title_text_font = SANS
-
-plot.opts(hooks=[font_hook])
+if pn.state.curdoc:
+    pn.state.curdoc.theme = Theme(json={"attrs": {
+        "Axis": {"axis_label_text_font": SANS, "major_label_text_font": MONO},
+        "Title": {"text_font": SANS, "text_font_size": "1.1em"},
+    }})
 ```
+
+Do this at module level of the served script (`pn.state.curdoc` is `None` outside a server
+session). A type you name gives up *all* of the Page's styling, including its dark-mode text
+colours, so name only the types you need and set their colours too if the app toggles themes.
+Outside a Page, Bokeh keeps its own defaults and `hooks` or `fontsize` opts work as usual. Text
+glyphs (`hv.Text`, `hv.Labels`) are never restyled.
 
 Keep the Bokeh stacks short (`"system-ui, sans-serif"`) — these become a canvas `font`
 string, not a CSS declaration. `pn.widgets.Tabulator` is a Bokeh widget too, so its
@@ -327,7 +303,7 @@ CSS on the widget, not a theme key.
 ```python
 import panel as pn
 
-pn.extension()
+pn.extension(css_files=["https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&display=swap"])
 
 THEME = {
     "light": {

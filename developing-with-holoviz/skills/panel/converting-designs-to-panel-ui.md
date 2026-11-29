@@ -2,7 +2,8 @@
 
 A workflow for turning a visual design — a screenshot, a Figma mockup, or an existing app (e.g. a
 React app) you are porting — into a `panel.ui` app. This is the *process*; for
-component APIs and theming see [Using Panel UI](using-panel-ui.md), for custom components see
+component APIs see [Using Panel UI](using-panel-ui.md), for `theme_config`, palette and
+typography see [Theming Panel UI](theming-panel-ui.md), for custom components see
 [Building Custom Components](building-custom-components.md), for keeping the React UI as-is instead
 of rebuilding it see [Wrapping React Apps](wrapping-react-apps.md), and for the serve/screenshot
 mechanics see [Iterating on Panel Apps](iterating-on-panel-apps.md).
@@ -49,7 +50,8 @@ of it is native:
 
 | In the design | `panel.ui` |
 |---|---|
-| Badge / tag / status chip | `Chip` |
+| Tag / status chip | `Chip` |
+| Count badge on an icon or button | `Badge` (wraps the component) |
 | Card / panel with a border | `Paper` |
 | Section grid, responsive columns | `Grid` (`size={"xs": 12, "md": 6}`) |
 | Collapsible "show more" | `Accordion` |
@@ -112,8 +114,9 @@ Viewer pattern.
 
 Approximate the original palette in `theme_config` (background, paper, text, the accent as
 `primary.main`) once the structure is right. Theming a moving target wastes effort; theming a
-finished layout is a single focused pass. See [Using Panel UI](using-panel-ui.md), including
-the Page header/AppBar color note.
+finished layout is a single focused pass. See [Theming Panel UI](theming-panel-ui.md) for the
+palette and typography, and the [Page header color](using-panel-ui.md#page-header-color)
+note.
 
 ## Pitfalls
 
