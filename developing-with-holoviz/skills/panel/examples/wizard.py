@@ -423,9 +423,7 @@ class TaxWizard(pn.viewable.Viewer):
             self._back_btn, pn.layout.HSpacer(), self._next_btn, sizing_mode="stretch_width"
         )
         self._content = pn.pane.Placeholder(sizing_mode="stretch_width", min_height=420, margin=20)
-        self._step_text = pn.ui.Typography(
-            f"Step 1 of {len(self._steps)}", sx={"color": "inherit"}
-        )
+        self._step_text = pn.ui.Typography(f"Step 1 of {len(self._steps)}", sx={"color": "inherit"})
 
         # Wire up events and syncs
         self._stepper.param.watch(self._on_stepper, "active")
