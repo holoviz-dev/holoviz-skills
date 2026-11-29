@@ -220,8 +220,8 @@ pn.ui.Typography('<span class="material-icons">lightbulb</span> Idea')
 ### Logo and Favicon
 
 ```python
-pn.ui.Page.param.logo.default = "/path/to/logo.png"
-pn.ui.Page.param.favicon.default = "/path/to/favicon.ico"
+pn.ui.Page.logo = "/path/to/logo.png"
+pn.ui.Page.favicon = "/path/to/favicon.ico"
 pn.ui.Page(meta_name="My App")
 
 # Kiosk / wall-screen dashboard: fixed dark theme, no toggle, reload every 2s.
