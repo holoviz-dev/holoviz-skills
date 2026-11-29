@@ -101,8 +101,9 @@ export function render({ model, view }) {
 
 Two rules that matter more at app scale than for a single widget:
 
-- **Don't import React.** Panel provides it as a global. An `import React from
-  "react"` line resolves to a second copy and hooks throw *Invalid hook call*.
+- **Don't import React.** Panel prepends `import * as React from "react"` to the
+  module, so your own `import React from "react"` fails with *SyntaxError:
+  Identifier 'React' has already been declared*.
 - **Only promote state to a param if Python needs it.** Hover state, which
   accordion is open, a dropdown's open flag — these belong in `React.useState`.
   Every `model.useState` param costs a round trip and a re-render on change, so
@@ -152,6 +153,8 @@ suggest_response = param.String(default="")
 ```
 
 ```python
+from functools import partial
+
 def _on_suggest(self, event):
     payload = (event.new or "").strip()
     if not payload:
@@ -168,9 +171,10 @@ Both lines in that watcher are load-bearing:
 - **Reset the request param immediately.** Params fire watchers only on
   *change*, so submitting the same request twice in a row is silently a no-op
   unless you clear it. This is the usual cause of "it works once".
-- **Don't do async work in the watcher.** Watchers are synchronous; awaiting
-  there blocks the session. `pn.state.execute` schedules the coroutine on the
-  session's event loop so the UI stays live.
+- **Don't block in a sync watcher.** A slow call in a plain `def` watcher holds
+  the session until it returns. `pn.state.execute` schedules the coroutine on the
+  session's event loop so the UI stays live. An `async def` watcher works too;
+  the split here lets the reset land before the slow work starts.
 
 For long operations add a third param the Python side writes progress into
 (`sync_message`, `sync_report`) and render it in React — that's how you get a
@@ -178,9 +182,10 @@ progress bar without a second channel.
 
 ## Shadow DOM and Stylesheets
 
-`ReactComponent.use_shadow_dom` defaults to `True`, and it only takes effect
-when the parent is *not* another React component — which is exactly the
-whole-app case. Consequences that cost the most debugging time:
+`ReactComponent.use_shadow_dom` defaults to `True`. A React component renders
+into its own shadow root when `use_shadow_dom` is set *or* its parent is not
+another React component, so the whole-app shell always gets one. Consequences
+that cost the most debugging time:
 
 - **Page-level CSS does not reach inside.** Every stylesheet the shell needs
   must be in `_stylesheets` (local path or CDN URL). `pn.config.raw_css` and
@@ -250,18 +255,22 @@ keeps serving the stale bundle. Recompile before every deploy, and treat the
 bundle as a reviewable build artifact.
 
 ```bash
-panel compile path/to/shell.py:Shell
+panel compile shell.py:Shell     # or a dotted module name: panel compile myapp.shell:Shell
 ```
 
 - Requires `node`, `npm`, and `esbuild` on `PATH`.
-- Writes to `_bundle` when set; otherwise `<ClassName>.bundle.js` beside the module.
-- **It imports the module**, so module-level code must be import-safe. Guard app
-  construction with `if __name__.startswith("bokeh"):` rather than running it at
-  import time.
+- Writes to `_bundle` when set; otherwise `<ClassName>.bundle.js` beside the
+  module, or `<module>.bundle.js` when compiling several components without
+  naming a class.
+- **It executes the module**, so keep component classes in an import-safe
+  module (`shell.py`) that `app.py` imports, and compile that. An
+  `if __name__.startswith("bokeh"):` guard doesn't help: a `.py` path is run
+  through Bokeh's code runner under a `bokeh_app_<uuid>` name, so the guard
+  passes and the app gets built.
 - esbuild bundles with no externals, so React ends up *inside* the bundle
   (expect a few hundred KB) and nothing is fetched from a CDN at runtime.
-- Version pins in `_importmap` URLs become the npm dependency pins — a URL
-  without a version resolves to `latest`, so pin deliberately.
+- Versions in `_importmap` URLs become npm caret ranges (`@6.7.2` → `^6.7.2`),
+  and a URL without a version becomes `latest`, so always put one in the URL.
 - `--unminified` to read the output, `--build-dir` plus `--skip-npm` to
   recompile without reinstalling `node_modules`.
 
@@ -271,7 +280,7 @@ A shell like this *is* the page and should not be wrapped in a template. Set the
 document up in `server_doc`:
 
 ```python
-from panel_material_ui.base import BASE_TEMPLATE
+from panel.io.resources import BASE_TEMPLATE
 
 
 class Shell(ReactComponent):
@@ -281,25 +290,27 @@ class Shell(ReactComponent):
         doc = super().server_doc(doc, title, location)
         doc.title = title or "My App"
         doc.template = BASE_TEMPLATE
-        doc.template_variables["is_page"] = True
-        doc.template_variables["favicon"] = "https://example.com/favicon.ico"
+        doc.template_variables["theme_managed"] = True
+        doc.template_variables["app_favicon"] = "https://example.com/favicon.ico"
         return doc
 ```
 
-`is_page=True` marks `<html data-theme-managed="true">` and suppresses Panel's
+`theme_managed=True` marks `<html data-theme-managed="true">` and suppresses Panel's
 bundled theme stylesheet, handing theming to the component. `panel.ui` components do
 this for themselves when a `ThemeToggle` is in the tree, but a plain
 `ReactComponent` inherits Panel's `server_doc` and must opt in. Skipping it
 leaves Panel's theme CSS fighting your own.
 
-Pair it with `sizing_mode="stretch_both"` on the shell instance and serve with
-the usual `__name__` guard:
+Pair it with `sizing_mode="stretch_both"` on the shell instance, and keep the
+entry point in its own `app.py` so the module you compile stays import-safe:
 
 ```python
+from shell import App
+
 if __name__.startswith("bokeh"):
     App().servable()
 elif __name__ == "__main__":
-    pn.serve(App)
+    pn.serve(lambda: App())   # a bare class would be served as its param editor
 ```
 
 ## Key DOs and DON'Ts

@@ -239,6 +239,25 @@ in-progress notes so it is skipped by the extraction.
 
 ### Fixed
 
+- **Panel skill accuracy pass against Panel 1.11** — corrected claims that had drifted behind
+  `panel.ui`: button groups do take `variant`, `pn.ui.Modal`/`pn.ui.HoloViews` exist, Badge,
+  Tooltip, Skeleton and Transition are child wrappers, `alert_type` is silently ignored by
+  `pn.ui.Alert` (migrate to `severity`), Google Fonts load through `css_files`, and a
+  `pn.ui.Page` restyles Bokeh text (plot fonts now go through a document theme). Fixed snippets
+  that failed: `model.on` with a space-separated string, `send_event` with a plain payload,
+  the ESM lifecycle hooks, the mixed-type DynamicMap empty state, `pn.state.theme`, the eager
+  init `asyncio` call and the stale `panel_material_ui` `BASE_TEMPLATE` import. The
+  `super()` ordering rule now covers any `self.param` reference, and the examples follow the
+  skill's own `pn.ui` layout, font and default rules.
+- **`layout_lint.py` sees shadow DOM** — it only walked light DOM, so on a Panel app it
+  checked a small fraction of elements and reported low-contrast text and tiny buttons as
+  clean. The `.pn-loading` wait in the scripts and docs now uses a Playwright locator for the
+  same reason, and translucent colours are composited before scoring contrast.
+- **`preflight.py`** no longer flags `MISSING_HOLD` when every caller already holds (the shipped
+  examples tripped it), catches `pn.bind` of a layout-returning function, `Selector(default=None)`
+  radio defaults and more list/dict mutators, and only checks `throttled` in served modules.
+  `DICT_SELECTOR_OBJECTS` is retired since its bug no longer reproduces. Both script test
+  files are now real pytest suites, run by `pixi run test-panel-scripts`.
 - **`zensical.toml` nav** adds the `deslop` section that `build_stubs.py` produces but the
   committed nav was missing.
 - **`build_plugin.py` skips dot directories at any depth** — it only checked each entry's own

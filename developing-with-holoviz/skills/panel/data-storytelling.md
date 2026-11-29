@@ -23,9 +23,9 @@ sells the article feel.
 
 ## Prose-then-chart rhythm
 
-Build one `pn.Column` alternating a short paragraph and the chart it sets up, so the reader
-meets the point before the picture. Charts go in `pn.pane.HoloViews` (no `panel.ui` equivalent) and
-auto-theme under the Page.
+Build one `pn.ui.Column` alternating a short paragraph and the chart it sets up, so the reader
+meets the point before the picture. Charts go in `pn.ui.HoloViews` (the classic pane, generating
+Material widgets for any DynamicMap key dimensions) and auto-theme under the Page.
 
 ## One visual family
 
@@ -39,8 +39,12 @@ message (`toolbar=None`, direct labels, annotations in place). No widgets, no si
 
 ## Gotchas
 
-- Body prose goes in `pn.pane.Markdown` (renders inline `**bold**`/`` `code` ``), not
-  `pn.ui.Typography` (plain text) — use Typography for the headline and dek.
+- `pn.ui.Typography` is a Markdown pane, so body prose with inline `**bold**`/`` `code` `` can use
+  it too; give it `variant="body1"` and the reading size in `sx` (rem).
+- Chart titles and axes take the article's `theme_config` typeface automatically: the Page
+  restyles Bokeh text in the browser, overriding `fontsize` opts, font `hooks` and any theme on
+  `hv.renderer("bokeh")`. Leave fonts out of `style()`; if charts must use a different face, set
+  a document theme ([Plot Fonts](theming-panel-ui.md#plot-fonts-the-page-restyles-bokeh-text)).
 - `Page.main` needs a list: `main=[container]`, not `main=container`. No sidebar for an article.
 - The masthead AppBar defaults to blue; set `palette.primary.main` (e.g. a dark ink) so it reads
   as a masthead rather than an app header.

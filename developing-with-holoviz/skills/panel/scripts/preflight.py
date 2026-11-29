@@ -8,7 +8,8 @@ run this before spending a screenshot on a visual check.
 Usage:
     python preflight.py app.py [more_files.py ...]
 
-Exits 0 with no output if clean. Exits 1 and prints one line per violation:
+If clean, prints `preflight: clean (N file(s) checked)` and exits 0. Otherwise
+prints one line per violation and exits 1:
     file:line: [CHECK_ID] message (see reviewing-panel-apps.md#anchor)
 
 All checks are AST-based (no source-text regexes), so they don't fire on
@@ -17,10 +18,10 @@ Checks that walk a single function's body use `iter_own_scope`, which — unlike
 `ast.walk` — does not descend into nested `def`/`lambda`/`class`, so a construct
 inside a nested closure isn't misattributed to the enclosing method.
 
-Known false-positive class: MISSING_HOLD has no cross-function call-graph
-analysis, so a helper method only ever called from inside a caller's own
-`with pn.io.hold():` block is still flagged (hold is reentrant, so that's fine
-as written) — read the flagged line before editing.
+MISSING_HOLD skips a method whose every reference in its class is a
+`self.<method>()` call inside a `with ...hold():` block (hold is reentrant).
+Calls from other classes or modules aren't followed, so read the flagged line
+before editing.
 """
 
 from __future__ import annotations
@@ -41,8 +42,19 @@ LAYOUT_CONSTRUCTOR_SUFFIXES = (
     "GridSpec",
     "GridBox",
     "FlexBox",
+    "Drawer",
+    "Dialog",
+    "WidgetBox",
 )
-RADIO_GROUP_NAMES = ("RadioBoxGroup", "RadioButtonGroup")
+PANEL_MODULES = ("panel", "panel_material_ui")
+# Single-select widgets that coerce a None value to their first option.
+COERCING_SELECT_NAMES = ("RadioBoxGroup", "RadioButtonGroup", "Select")
+MUTATING_METHODS = ("append", "extend", "insert", "pop", "remove", "sort", "clear", "update")
+# `self.param.<x>` names that are Parameters methods rather than parameters.
+PARAMETERS_METHODS = frozenset(
+    ("watch", "watch_values", "unwatch", "update", "values", "objects", "trigger")
+    + ("add_parameter", "method_dependencies", "schema", "serialize_parameters", "pprint")
+)
 SLIDER_SUFFIX = "Slider"
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 WITH_NODES = (ast.With, ast.AsyncWith)
@@ -124,11 +136,55 @@ def _kwarg_is(call: ast.Call, kwarg: str, value) -> bool:
     )
 
 
-def _returns_layout_constructor(func: FuncDef) -> ast.Return | None:
+def _dotted(node: ast.AST) -> list[str]:
+    """`pn.ui.Row` -> ['pn', 'ui', 'Row']; [] if not a plain Name/Attribute chain."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return []
+    parts.append(node.id)
+    return parts[::-1]
+
+
+def panel_aliases(tree: ast.Module) -> set[str]:
+    """Names bound to panel / panel_material_ui (or one of their submodules)."""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in PANEL_MODULES:
+                    aliases.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] in PANEL_MODULES:
+                aliases.update(a.asname or a.name for a in node.names if a.name[:1].islower())
+    return aliases
+
+
+def _creates_component(node: ast.AST, aliases: set[str]) -> bool:
+    """True if *node* constructs a Panel layout, widget or pane.
+
+    Matches `pn.ui.Row(...)`, `pn.pane.Markdown(...)`, `pn.ui.FloatInput.from_param(...)`
+    (any capitalized name reached through a Panel module alias), and a bare
+    layout name such as `Row(...)` imported directly.
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    if _call_name(node) in LAYOUT_CONSTRUCTOR_SUFFIXES:
+        return True
+    parts = _dotted(node.func)
+    if len(parts) < 2 or parts[0] not in aliases:
+        return False
+    if parts[-1] == "from_param":
+        return parts[-2][:1].isupper()
+    return parts[-1][:1].isupper()
+
+
+def _returns_component(func: FuncDef, aliases: set[str]) -> ast.Return | None:
     for node in iter_own_scope(func):
-        if isinstance(node, ast.Return) and node.value is not None:
-            if _call_name(node.value) in LAYOUT_CONSTRUCTOR_SUFFIXES:
-                return node
+        if isinstance(node, ast.Return) and _creates_component(node.value, aliases):
+            return node
     return None
 
 
@@ -141,28 +197,36 @@ def _returns_nonnull_value(func: FuncDef) -> ast.Return | None:
 
 
 def _find_super_init_line(func: FuncDef) -> int | None:
+    """Line of `super().__init__(...)` or an explicit `Base.__init__(self, ...)`."""
     for node in iter_own_scope(func):
-        if (
+        if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "__init__"
-            and isinstance(node.func.value, ast.Call)
-            and isinstance(node.func.value.func, ast.Name)
-            and node.func.value.func.id == "super"
         ):
+            continue
+        target = node.func.value
+        is_super = isinstance(target, ast.Call) and _call_name(target) == "super"
+        is_explicit = (
+            bool(node.args) and isinstance(node.args[0], ast.Name) and (node.args[0].id == "self")
+        )
+        if is_super or is_explicit:
             return node.lineno
     return None
 
 
-def _from_param_lines_before(func: FuncDef, boundary_line: int) -> list[int]:
-    return [
-        node.lineno
-        for node in iter_own_scope(func)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "from_param"
-        and node.lineno < boundary_line
-    ]
+def _param_refs_before(func: FuncDef, boundary_line: int) -> list[ast.Attribute]:
+    """`self.param.<name>` parameter references on lines before *boundary_line*."""
+    refs = {}
+    for node in iter_own_scope(func):
+        if (
+            isinstance(node, ast.Attribute)
+            and _is_self_attr(node.value, "param")
+            and node.attr not in PARAMETERS_METHODS
+            and node.lineno < boundary_line
+        ):
+            refs.setdefault(node.lineno, node)
+    return list(refs.values())
 
 
 def _is_hold_context(node: ast.With | ast.AsyncWith) -> bool:
@@ -227,7 +291,11 @@ def _ungrouped_redraw_writes(func: FuncDef) -> list[ast.stmt]:
 # ---------------------------------------------------------------------------
 
 
-def _check_depends(func: FuncDef) -> list[Violation]:
+FLICKER_DOC = "reviewing-panel-apps.md#flickering-from-recreated-components"
+MUTATION_DOC = "reviewing-panel-apps.md#mutating-instead-of-reassigning"
+
+
+def _check_depends(func: FuncDef, aliases: set[str]) -> list[Violation]:
     depends = next(
         (call for dec in func.decorator_list if (call := _decorator_depends_call(dec))), None
     )
@@ -249,17 +317,18 @@ def _check_depends(func: FuncDef) -> list[Violation]:
             )
         ]
 
-    ret = _returns_layout_constructor(func)
+    ret = _returns_component(func, aliases)
     if ret is None:
         return []
     return [
         Violation(
             ret.lineno,
             "FLICKER_RECREATED_LAYOUT",
-            f"`{func.name}` is @param.depends (no watch=True) and returns a layout/widget "
-            "constructor — recreates it on every dependency change, causing flicker. Create "
-            "once in __init__, update properties or use pn.pane.Placeholder instead.",
-            "reviewing-panel-apps.md#flickering-from-recreated-components",
+            f"`{func.name}` is @param.depends (no watch=True) and returns a newly "
+            "constructed layout/widget/pane — recreates it on every dependency change, "
+            "causing flicker. Create once in __init__, update properties or use "
+            "pn.pane.Placeholder instead.",
+            FLICKER_DOC,
         )
     ]
 
@@ -270,13 +339,15 @@ def _check_from_param_before_super(func: FuncDef) -> list[Violation]:
         return []
     return [
         Violation(
-            line,
+            ref.lineno,
             "FROM_PARAM_BEFORE_SUPER",
-            ".from_param() widget created before super().__init__() — its watchers/"
-            "@param.depends will silently never fire. Move it after super().__init__().",
+            f"`self.param.{ref.attr}` referenced before super().__init__() — the instance "
+            "parameter doesn't exist yet, so a widget, pane or pn.bind made from it binds "
+            "to the class parameter: widget edits overwrite the class default and this "
+            "instance's watchers never fire. Move it after super().__init__().",
             "reviewing-panel-apps.md#from_param-widgets-created-before-super",
         )
-        for line in _from_param_lines_before(func, boundary)
+        for ref in _param_refs_before(func, boundary)
     ]
 
 
@@ -289,59 +360,178 @@ def _check_missing_hold(func: FuncDef) -> list[Violation]:
             hits[0].lineno,
             "MISSING_HOLD",
             f"`{func.name}` makes {len(hits)} ungrouped widget/pane property assignments — "
-            "wrap in `with pn.io.hold(): ...` to batch into one redraw. Known false-positive "
-            "case: if every call site already wraps the call to this method in "
-            "`pn.io.hold()`, this is fine as-is (hold is reentrant) — this check has no "
-            "cross-function call-site analysis, so verify the callers before editing.",
+            "wrap in `with pn.io.hold(): ...` to batch into one redraw. If every caller "
+            "outside this class already wraps the call in `pn.io.hold()`, it is fine as-is.",
             "panel/SKILL.md#performance",
         )
     ]
 
 
-def check_function_level(tree: ast.Module) -> list[Violation]:
+def _methods_only_called_under_hold(cls: ast.ClassDef) -> set[int]:
+    """ids of undecorated methods of *cls* referenced only as `self.m()` inside a hold.
+
+    A method also referenced any other way (passed as a callback, called outside
+    a hold, or decorated with a watcher) is excluded.
+    """
+    refs: dict[str, list[ast.Attribute]] = {}
+    held: set[int] = set()
+
+    def visit(node: ast.AST, in_hold: bool) -> None:
+        if isinstance(node, WITH_NODES) and _is_hold_context(node):
+            for item in node.items:
+                visit(item, in_hold)
+            for stmt in node.body:
+                visit(stmt, True)
+            return
+        if isinstance(node, SCOPE_NODES):
+            in_hold = False
+        if isinstance(node, ast.Call) and _is_self_attr(node.func) and in_hold:
+            held.add(id(node.func))
+        if _is_self_attr(node):
+            refs.setdefault(node.attr, []).append(node)
+        for child in ast.iter_child_nodes(node):
+            visit(child, in_hold)
+
+    visit(cls, False)
+    return {
+        id(item)
+        for item in cls.body
+        if isinstance(item, FuncDef)
+        and not item.decorator_list
+        and (calls := refs.get(item.name))
+        and all(id(ref) in held for ref in calls)
+    }
+
+
+def _resolve_bound_function(
+    target: ast.AST, functions: dict[str, FuncDef], methods: dict[str, FuncDef]
+) -> FuncDef | None:
+    if isinstance(target, ast.Name):
+        return functions.get(target.id)
+    if _is_self_attr(target):
+        return methods.get(target.attr)
+    return None
+
+
+def _layout_children(call: ast.Call):
+    for value in [*call.args, *(kw.value for kw in call.keywords)]:
+        if isinstance(value, ast.List | ast.Tuple):
+            yield from value.elts
+        else:
+            yield value
+
+
+def check_bound_layouts(tree: ast.Module, aliases: set[str]) -> list[Violation]:
+    """`pn.ui.Column(pn.bind(fn, ...))` where `fn` returns a new layout/widget/pane.
+
+    `fn` is resolved to a function in the same module, or to a method of the
+    enclosing class for `pn.bind(self.method, ...)`.
+    """
+    functions = {n.name: n for n in tree.body if isinstance(n, FuncDef)}
+    scopes = [(tree, {})] + [
+        (cls, {n.name: n for n in cls.body if isinstance(n, FuncDef)})
+        for cls in ast.walk(tree)
+        if isinstance(cls, ast.ClassDef)
+    ]
+    found: dict[int, Violation] = {}
+    for scope, methods in scopes:
+        for node in ast.walk(scope):
+            if not (
+                _creates_component(node, aliases)
+                and _call_name(node) in LAYOUT_CONSTRUCTOR_SUFFIXES + ("Page",)
+            ):
+                continue
+            for child in _layout_children(node):
+                if not (isinstance(child, ast.Call) and _call_name(child) == "bind" and child.args):
+                    continue
+                func = _resolve_bound_function(child.args[0], functions, methods)
+                if func is None or not _returns_component(func, aliases):
+                    continue
+                found[child.lineno] = Violation(
+                    child.lineno,
+                    "FLICKER_RECREATED_LAYOUT",
+                    f"`pn.bind({func.name}, ...)` is a layout child and `{func.name}` returns "
+                    "a newly constructed layout/widget/pane — the whole subtree is rebuilt on "
+                    "every change, causing flicker. Build the components once and bind or "
+                    "update their properties instead.",
+                    FLICKER_DOC,
+                )
+    return list(found.values())
+
+
+def check_function_level(tree: ast.Module, aliases: set[str]) -> list[Violation]:
+    hold_safe: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            hold_safe |= _methods_only_called_under_hold(node)
     violations: list[Violation] = []
     for node in ast.walk(tree):
         if not isinstance(node, FuncDef):
             continue
-        violations += _check_depends(node)
+        violations += _check_depends(node, aliases)
         if node.name == "__init__":
             violations += _check_from_param_before_super(node)
-        else:
+        elif id(node) not in hold_safe:
             violations += _check_missing_hold(node)
     return violations
 
 
-def check_dict_selector_objects(tree: ast.Module) -> list[Violation]:
-    return [
-        Violation(
-            node.lineno,
-            "DICT_SELECTOR_OBJECTS",
-            "A dict assigned to a Selector's .objects — renders blank. Use a list, or a dict "
-            "passed to the Selector constructor's `objects=` kwarg instead.",
-            "troubleshooting-panel-apps.md#select-renders-blank-after-setting-objects",
-        )
+def _none_default_selectors(tree: ast.Module) -> set[str]:
+    """Names of class-level `param.Selector(default=None, ...)` parameters."""
+    return {
+        target.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
-        for target in node.targets
-        if isinstance(target, ast.Attribute) and target.attr == "objects"
-    ]
+        if isinstance(node, ast.ClassDef)
+        for stmt in node.body
+        if isinstance(stmt, ast.Assign)
+        and _call_name(stmt.value) in ("Selector", "ObjectSelector")
+        and _kwarg_is(stmt.value, "default", None)
+        for target in stmt.targets
+        if isinstance(target, ast.Name)
+    }
 
 
 def check_radio_default_none(tree: ast.Module) -> list[Violation]:
-    return [
-        Violation(
-            node.lineno,
-            "RADIO_DEFAULT_NONE",
-            f"{_call_name(node)} constructed with a None default — the first option can't be "
-            "selected. Set an explicit non-None default.",
-            "troubleshooting-panel-apps.md"
-            "#first-option-cant-be-selected-selection-widget-with-defaultnone",
-        )
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and _call_name(node) in RADIO_GROUP_NAMES
-        and (_kwarg_is(node, "value", None) or _kwarg_is(node, "default", None))
-    ]
+    none_params = _none_default_selectors(tree)
+    violations = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        parts = _dotted(node.func)
+        if parts[-2:-1] and parts[-1] == "from_param":
+            widget = parts[-2]
+            arg = node.args[0] if node.args else None
+            hit = (
+                isinstance(arg, ast.Attribute)
+                and arg.attr in none_params
+                and isinstance(arg.value, ast.Attribute)
+                and arg.value.attr == "param"
+            )
+        else:
+            widget = _call_name(node)
+            hit = _kwarg_is(node, "value", None) or _kwarg_is(node, "default", None)
+        if widget in COERCING_SELECT_NAMES and hit:
+            violations.append(
+                Violation(
+                    node.lineno,
+                    "RADIO_DEFAULT_NONE",
+                    f"{widget} bound to a None value — it coerces to and displays the first "
+                    "option, so picking that option fires no event. Set a real default, add "
+                    "a sentinel option, or use AutocompleteInput.",
+                    "troubleshooting-panel-apps.md"
+                    "#first-option-cant-be-selected-selection-widget-with-defaultnone",
+                )
+            )
+    return violations
+
+
+def _is_dict_style_update(call: ast.Call) -> bool:
+    """`.update(k=v)` / `.update({...})` / `.update(dict(...))`, not `Placeholder.update(obj)`."""
+    if call.keywords:
+        return True
+    return len(call.args) == 1 and (
+        isinstance(call.args[0], ast.Dict | ast.DictComp) or _call_name(call.args[0]) == "dict"
+    )
 
 
 def check_mutating_params(tree: ast.Module) -> list[Violation]:
@@ -349,31 +539,29 @@ def check_mutating_params(tree: ast.Module) -> list[Violation]:
 
     The underscore is this codebase's convention for "private instance state,
     not a watched param" (see panel/SKILL.md naming conventions), so excluding
-    it keeps the noise down.
-
-    `dict.update()` — the third in-place form reviewing-panel-apps.md names — is
-    deliberately not checked: `.update()` on `self.<attr>` is also the idiom for
-    pushing content into a `pn.pane.Placeholder` (see `_is_redraw_write`), so the
-    rule would be dominated by false positives from that idiom.
+    it keeps the noise down. `.update()` is only flagged in its dict form, since
+    `.update(obj)` is also how content is pushed into a `pn.pane.Placeholder`.
     """
     violations = []
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "append"
+            and node.func.attr in MUTATING_METHODS
             and _is_self_attr(node.func.value)
             and not node.func.value.attr.startswith("_")
+            and node.func.value.attr != "param"
+            and (node.func.attr != "update" or _is_dict_style_update(node))
         ):
-            attr = node.func.value.attr
+            attr, method = node.func.value.attr, node.func.attr
             violations.append(
                 Violation(
                     node.lineno,
-                    "MUTATING_PARAM_LIST",
-                    f"In-place `.append()` on `self.{attr}` — won't trigger watchers if this "
-                    f"is a param. Reassign the whole list instead: `self.{attr} = "
-                    f"self.{attr} + [item]`.",
-                    "reviewing-panel-apps.md#mutating-instead-of-reassigning",
+                    "MUTATING_PARAM_METHOD",
+                    f"In-place `.{method}()` on `self.{attr}` — won't trigger watchers if this "
+                    f"is a param. Build a new object and reassign it, e.g. `self.{attr} = "
+                    f"self.{attr} + [item]` or `self.{attr} = {{**self.{attr}, key: value}}`.",
+                    MUTATION_DOC,
                 )
             )
         if isinstance(node, ast.Assign | ast.AugAssign):
@@ -391,7 +579,7 @@ def check_mutating_params(tree: ast.Module) -> list[Violation]:
                             f"In-place item assignment on `self.{target.value.attr}` — won't "
                             "trigger watchers if this is a param. Reassign the whole object "
                             "instead.",
-                            "reviewing-panel-apps.md#mutating-instead-of-reassigning",
+                            MUTATION_DOC,
                         )
                     )
         # Scoped to a container-literal RHS so ordinary numeric accumulators
@@ -414,20 +602,29 @@ def check_mutating_params(tree: ast.Module) -> list[Violation]:
                     "mutates in place and rebinds the same object, so the param may not "
                     f"detect a change and skip watchers. Reassign instead: `self.{attr} = "
                     f"self.{attr} + [...]`.",
-                    "reviewing-panel-apps.md#mutating-instead-of-reassigning",
+                    MUTATION_DOC,
                 )
             )
     return violations
 
 
 def check_throttled(tree: ast.Module) -> list[Violation]:
+    """Sliders without throttling, in a module that sets up or serves the app.
+
+    A component module in a multi-file app neither calls `pn.extension` nor
+    marks anything servable; the entry point that does is where throttling is
+    configured, so only that module is checked.
+    """
     has_slider = False
     has_throttled = False
+    is_entry_point = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             name = _call_name(node)
             if name and name.endswith(SLIDER_SUFFIX):
                 has_slider = True
+            if name in ("extension", "servable", "serve", "show"):
+                is_entry_point = True
             if name == "extension" and _kwarg_is(node, "throttled", True):
                 has_throttled = True
         # pn.config.throttled = True
@@ -440,7 +637,7 @@ def check_throttled(tree: ast.Module) -> list[Violation]:
                 and node.value.value is True
                 for target in node.targets
             )
-    if not (has_slider and not has_throttled):
+    if not (has_slider and is_entry_point and not has_throttled):
         return []
     return [
         Violation(
@@ -461,9 +658,10 @@ def lint_file(path: str) -> list[Violation]:
         tree = ast.parse(source, filename=path)
     except SyntaxError as e:
         return [Violation(e.lineno or 1, "SYNTAX_ERROR", str(e), "-")]
+    aliases = panel_aliases(tree)
     violations = [
-        *check_function_level(tree),
-        *check_dict_selector_objects(tree),
+        *check_function_level(tree, aliases),
+        *check_bound_layouts(tree, aliases),
         *check_radio_default_none(tree),
         *check_mutating_params(tree),
         *check_throttled(tree),

@@ -34,7 +34,7 @@ def __init__(self, **params):
     super().__init__(**params)
 ```
 
-**What to look for**: any `@param.depends` method (without `watch=True`) that returns `pn.Column`, `pn.Row`, `pn.ui.Paper`, or any layout/widget constructor. The fix is always the same — create once, update properties. Returning (or yielding) an *existing* instance, e.g. `return self._results_column`, is not this bug: nothing is recreated.
+**What to look for**: any `@param.depends` method (without `watch=True`) that returns `pn.Column`, `pn.Row`, `pn.ui.Paper`, or any newly constructed layout, widget or pane; and the same shape in `pn.ui.Column(pn.bind(build_view, ...))`, where `build_view` returns a new layout. The fix is always the same — create once, update properties. Returning (or yielding) an *existing* instance, e.g. `return self._results_column`, is not this bug: nothing is recreated.
 
 For content that genuinely varies in type (string one moment, plot the next), use `pn.pane.Placeholder`:
 
@@ -102,9 +102,9 @@ pn.bind(self._on_menu_select, self._nav_menu.param.active, watch=True)
 
 ## from_param Widgets Created Before super()
 
-`.from_param()` widgets created before `super().__init__(**params)` have watchers that silently never fire — see [panel/SKILL.md](SKILL.md#viewer-class-pattern) for the full ordering rule.
+`.from_param()` widgets created before `super().__init__(**params)` bind to the class parameter, so this instance's watchers silently never fire — see [panel/SKILL.md](SKILL.md#viewer-class-pattern) for the full ordering rule.
 
-**What to look for**: a `.from_param()` widget assigned *before* `super().__init__()` whose `@param.depends(..., watch=True)` "isn't firing" — move it below `super()`. Symptom, cause, and the WRONG/CORRECT fix: [Troubleshooting Panel Apps](troubleshooting-panel-apps.md#widgets-change-but-nothing-updates-init-ordering).
+**What to look for**: a `.from_param()` widget, or any other `self.param.<name>` reference (a pane, a `value=self.param.x` widget, a `pn.bind`), *before* `super().__init__()` or an explicit `Base.__init__(self, ...)` — move it below. Symptom, cause, and the WRONG/CORRECT fix: [Troubleshooting Panel Apps](troubleshooting-panel-apps.md#widgets-change-but-nothing-updates-init-ordering).
 
 ## Unintended Stretch and Collapsed Labels
 
@@ -136,7 +136,7 @@ pn.Column(
 
 ## Mutating Instead of Reassigning
 
-In-place operations on param values (`list.append()`, `dict.update()`, `+=` on lists) don't trigger watchers, so dependents go stale with no error. Mechanism and the reassignment idioms: [param skill](../param/SKILL.md#parameter-types).
+In-place operations on param values (`list.append()`/`.extend()`/`.pop()`/`.sort()`, `dict.update()`, `+=` on lists, item assignment) don't trigger watchers, so dependents go stale with no error. Mechanism and the reassignment idioms: [param skill](../param/SKILL.md#parameter-types).
 
 **What to look for**: any `self.<param>.append(...)`, `self.<param>[key] = ...`, or `self.<param> +=` where the param has a watcher or a `@param.depends` reader. Rewrite as a whole-object assignment.
 
@@ -172,9 +172,8 @@ def results_view(self):
 
 Per-component traps that produce silent bugs rather than errors. Grep for the pattern in review; each cause and fix lives in [Troubleshooting Panel Apps](troubleshooting-panel-apps.md):
 
-- `RadioBoxGroup`/`RadioButtonGroup` constructed with `default=None` → [first radio option can't be selected](troubleshooting-panel-apps.md#first-option-cant-be-selected-selection-widget-with-defaultnone)
-- A **dict** assigned to a `Selector`'s `.objects` → [Select renders blank](troubleshooting-panel-apps.md#select-renders-blank-after-setting-objects)
-- A date-widget value compared directly against a DataFrame column → [date filter returns nothing](troubleshooting-panel-apps.md#date-filter-returns-nothing-type-error)
+- `RadioBoxGroup`/`RadioButtonGroup`/`Select` bound to a `Selector(default=None)` or constructed with `value=None` → [first option can't be selected](troubleshooting-panel-apps.md#first-option-cant-be-selected-selection-widget-with-defaultnone)
+- A date-widget value compared directly against a DataFrame column → [date filter returns nothing](troubleshooting-panel-apps.md#date-filter-returns-nothing-or-raises-a-type-error)
 - `pn.pane.Markdown` containing headers → [header flickers on hover](troubleshooting-panel-apps.md#markdown-header-flickers-on-hover)
 
 ## UX Heuristics
@@ -182,23 +181,6 @@ Per-component traps that produce silent bugs rather than errors. Grep for the pa
 Layout and interaction patterns for data apps and interactive tools:
 
 - **Context before controls**: show the data a control acts on *before* the control itself — users shouldn't scroll back up to act after scrolling down to look. Applies to forms, dashboards, and review screens alike.
-- **Neutral defaults for captured input**: don't preselect an answer the user is meant to provide, and keep submit disabled until they choose — a default silently skews the data. (See the radio `default=None` gotcha above; a directly-created widget makes an unset state real.)
+- **Neutral defaults for captured input**: don't preselect an answer the user is meant to provide, and keep submit disabled until they choose — a default silently skews the data. Single-select widgets can't show "unset": `RadioBoxGroup`, `RadioButtonGroup` and `Select` coerce `None` to their first option whether built directly or via `from_param`, so use a sentinel option or `AutocompleteInput` (see the `default=None` gotcha above).
 - **Group controls with what they affect**: place action controls adjacent to their content rather than in a distant sidebar.
-
-### Dashboard Layout Patterns
-
-**Sidebar vs full-width.** A sidebar works well for persistent controls (filters, navigation, settings) that the user references while viewing the main content. It works poorly when the sidebar holds a data table that duplicates or competes with the main view — both end up too narrow. If the sidebar content is a different *view* of the same data (a leaderboard next to a map), consider giving each its own tab instead.
-
-**Search-first landing pages.** If the app's primary action is a search, the landing page IS the search. Full-viewport hero with centered content: brand badge → title → search bar (wider than the title) → example-query chips → teaser stat. No empty chart placeholders, no "Connecting..." text. Use a dark background with subtle CSS grid watermark for texture.
-
-**KPI ledger, not cards.** A single horizontal strip with `flex: 1 1 0` cells, separated by hairline borders. No shadows, no individual card backgrounds. Typography hierarchy within each cell: label (serif, small, muted) → value (sans, large, accent color, `tabular-nums`) → caption (small, muted). Avoid monospace for values — system sans with `letter-spacing: -0.02em` and `font-variant-numeric: tabular-nums` gives alignment without the Courier look.
-
-**Tab order = perceived performance.** Put the lightest tab first. An ECharts bar chart (~0.03s) as the default tab, with the datashader map (2–7s) on a secondary tab, makes the app feel instant even though the heaviest component hasn't loaded.
-
-**Horizontal bars over donuts.** A donut with 50 slices is decoration. A sorted horizontal bar chart with inline count labels is scannable at a glance.
-
-**Table design.** Decode codes (FIPS → state name). Add computed columns (geodesic length, lat/lon centroid). Sort by the most interesting column (longest streets first), not database order. Use `layout="fit_data_stretch"` on Tabulator to avoid percentage-width fights inside Tabs.
-
-**Two accent colors.** Structural accent (dark green: header, active tab, focus rings) + data accent (amber: KPI values, chart bars, map density colormap). Everything else neutral. Match the Bokeh plot `bgcolor` to the page background so the map frame disappears.
-
-**Empty/loading states.** Pre-search: the landing page is the empty state. During search: "Searching..." in the header, spinners on panes (`loading_spinner="arc"`, `loading_color` to data accent). KPIs show dashes ("—") until phase 1 completes. Map shows bare basemap (renders instantly) until phase 2 overlays data.
+- **Fast first screen**: the slowest view shouldn't block the rest; check for the staged-loading rules in [Designing Panel Architecture](designing-panel-architecture.md#staged-loading).

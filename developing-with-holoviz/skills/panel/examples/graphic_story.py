@@ -1,4 +1,4 @@
-"""A NYT-style graphic story built with `panel.ui`.
+"""An editorial graphic story built with `panel.ui`.
 
 A scrollable editorial article: a masthead, a narrow reading column, and prose
 interleaved with explanatory charts (takeaway titles, one highlight color, direct
@@ -13,14 +13,8 @@ import holoviews as hv
 import numpy as np
 import pandas as pd
 import panel as pn
-from bokeh.themes.theme import Theme
 
 hv.extension("bokeh")
-hv.opts.defaults(
-    hv.opts.Overlay(active_tools=["pan"], tools=["pan", "reset"]),
-    hv.opts.Curve(fontscale=1.4),
-    hv.opts.Scatter(fontscale=1.4),
-)
 pn.extension()
 
 df = pd.read_csv("https://raw.githubusercontent.com/mwaskom/seaborn-data/master/mpg.csv")
@@ -29,52 +23,24 @@ df["origin_name"] = df["origin"].map({"usa": "American", "europe": "European", "
 
 RED, BLUE, GRAY, GRAYLINE = "#c0392b", "#2c7fb8", "#cfcfcf", "#9e9e9e"
 W, H = 620, 320
-FS = {"title": 14, "labels": 11, "ticks": 10}
 FONT = "Arial, Helvetica, sans-serif"
-
-# Bokeh theme — replaces all the per-plot backend_opts
-hv.renderer("bokeh").theme = Theme(
-    json={
-        "attrs": {
-            "figure": {
-                "outline_line_color": None,
-            },
-            "Axis": {
-                "major_tick_line_color": None,
-                "minor_tick_line_color": None,
-                "axis_label_text_font": FONT,
-                "axis_label_text_font_style": "normal",
-                "axis_label_text_font_size": "13px",
-                "major_label_text_font": FONT,
-                "major_label_text_font_size": "13px",
-            },
-            "YAxis": {
-                "axis_line_color": None,  # remove left spine
-            },
-            "XAxis": {
-                "axis_line_color": "#cccccc",  # keep subtle baseline
-            },
-            "Title": {
-                "text_font": FONT,
-                "text_font_style": "normal",
-                "text_font_size": "16px",
-            },
-        }
-    }
-)
 
 
 def style(el, title, xlabel=""):
-    """Shared styling so every chart in the piece reads as one visual family."""
+    """Shared styling so every chart in the piece reads as one visual family.
+
+    Fonts, axis lines and ticks are left to the Page: it restyles Bokeh text from
+    `theme_config` typography in the browser, overriding fontsize opts, hooks and any
+    theme set on hv.renderer("bokeh"). See theming-panel-ui.md, Plot Fonts.
+    """
     return el.opts(
         toolbar=None,
         show_frame=False,
         show_grid=True,
-        gridstyle={"ygrid_line_color": "#e0e0e0", "ygrid_line_width": 1, "xgrid_line_color": None},
+        gridstyle={"xgrid_line_color": None},
         width=W,
         height=H,
         title=title,
-        fontsize=FS,
         xlabel=xlabel,
         ylabel="mpg",
     )
@@ -128,19 +94,19 @@ c3 = style(c3, "American cars started far behind, then closed the gap").opts(
 
 
 def pullquote(text):
-    """A single bold stat set large — breaks up prose rhythm like NYT's big-number callouts."""
-    return pn.pane.Markdown(
+    """A single bold stat set large — a big-number callout that breaks up the prose rhythm."""
+    return pn.ui.Typography(
         text,
-        styles={
-            "font-size": "1.75em",
-            "font-weight": "700",
-            "line-height": "1.2",
+        sx={
+            "fontSize": "1.75rem",
+            "fontWeight": 700,
+            "lineHeight": 1.2,
             "color": RED,
-            "border-left": f"4px solid {RED}",
-            "padding-left": "16px",
-            "margin": "24px 12px 0px 12px",
-            "font-family": FONT,
+            "borderLeft": f"4px solid {RED}",
+            "pl": 2,
+            "fontFamily": FONT,
         },
+        margin=(24, 12, 0, 12),
     )
 
 
@@ -172,25 +138,17 @@ c4 = style(c4, "4-cylinder engines went from niche to majority", xlabel="").opts
 
 
 def prose(text):
-    # Markdown, not Typography, so inline **bold** and `code` render.
-    return pn.pane.Markdown(
-        text, styles={"font-size": "1.2em", "line-height": "1.7", "color": "inherit"}
-    )
+    return pn.ui.Typography(text, variant="body1", sx={"fontSize": "1.2rem", "lineHeight": 1.7})
 
 
 def source(text):
     """Small gray source/note line — sits below a chart, flush left."""
-    return pn.pane.Markdown(
-        text,
-        styles={
-            "font-size": "12px",
-            "color": "#888",
-            "font-family": "Arial, Helvetica, sans-serif",
-        },
+    return pn.ui.Typography(
+        text, variant="caption", sx={"color": "text.secondary", "fontFamily": FONT}
     )
 
 
-article = pn.Column(
+article = pn.ui.Column(
     pn.ui.Typography("The Great American Car Diet", variant="h3", sx={"fontWeight": 700, "mt": 2}),
     pn.ui.Typography(
         "How the oil shocks of the 1970s remade the automobile",
@@ -202,26 +160,26 @@ article = pn.Column(
         "climbed past **30**. Two oil shocks, a decade apart, turned fuel economy from an "
         "afterthought into the number that sold cars."
     ),
-    pn.pane.HoloViews(c1, sizing_mode="stretch_width"),
+    pn.ui.HoloViews(c1, sizing_mode="stretch_width"),
     prose(
         "The lever was weight. Plot every car and the trade-off is nearly a straight line: the "
         "heavier the car, the fewer the miles per gallon. The efficiency gains came from making "
         "cars lighter."
     ),
-    pn.pane.HoloViews(c2, sizing_mode="stretch_width"),
+    pn.ui.HoloViews(c2, sizing_mode="stretch_width"),
     prose(
         "Not everyone started in the same place. American cars were the heaviest and thirstiest "
         "in 1970, while Japanese imports were already frugal. The gap narrowed as "
         "Detroit caught up."
     ),
-    pn.pane.HoloViews(c3, sizing_mode="stretch_width"),
+    pn.ui.HoloViews(c3, sizing_mode="stretch_width"),
     pullquote("The share of 4-cylinder cars rose from 25% in 1970 to over 60% by 1982."),
     prose(
         "The engine told the whole story. V8s had defined the American car for a generation — "
         "powerful, heavy, thirsty. As fuel prices surged, buyers switched and manufacturers "
         "followed. By 1982 the 4-cylinder was the default, not the economy option."
     ),
-    pn.pane.HoloViews(c4, sizing_mode="stretch_width"),
+    pn.ui.HoloViews(c4, sizing_mode="stretch_width"),
     source("Source: UCI / seaborn `mpg` sample dataset, model years 1970–1982."),
     sizing_mode="stretch_width",
 )
@@ -232,7 +190,7 @@ THEME = {
 }
 
 pn.ui.Page(
-    title="The Upshot",
+    title="Data Desk",
     theme_config=THEME,
     main=[pn.ui.Container(article, width_option="md")],  # clamp to a readable column
 ).servable()

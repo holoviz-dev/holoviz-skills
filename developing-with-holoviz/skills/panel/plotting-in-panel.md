@@ -32,10 +32,9 @@ pn.pane.HoloViews(
 )
 ```
 
-- `responsive=True` and `height=N` go in the **hvPlot call**, never via `.opts()` and never via `hv.opts.defaults` — hvPlot writes its own `width=700` onto the element unless one of `responsive`/`aspect`/`frame_width`/`frame_height` is passed to the call, and that per-object value outranks any session default. See [Session Defaults](../holoviews/SKILL.md#session-defaults) for what *can* be defaulted.
+- Sizing (`responsive=True`, `height=N`) goes in the hvPlot call; see [Responsive Sizing](#responsive-sizing).
 - `theme=` sets the Bokeh theme on the pane. Options: `"light_minimal"`, `"dark_minimal"`, `"caliber"`, `"night_sky"`, `None`. Do NOT set globally via `hv.renderer("bokeh").theme`. (Inside a `pn.ui.Page`/`ThemeToggle`, plots auto-theme — see [Theming Panel UI](theming-panel-ui.md#chart-theming).)
-- `linked_axes=False` prevents axis linking when combining charts with different axis types in a Layout (`+`). Pair with `.opts(shared_axes=False)` on the Layout itself.
-- `sizing_mode="stretch_width"` is required for responsive HoloViews plots.
+- `linked_axes=False` prevents axis linking across plots; see [Responsive Sizing](#responsive-sizing) for when you need it.
 
 ### Live Updates: Bind the Render Function Directly (default)
 
@@ -103,11 +102,8 @@ class Dashboard(pn.viewable.Viewer):
 
     @param.depends("species")
     def _render_scatter(self):
+        # no empty-frame branch: zero rows still give an NdOverlay (see One Element Per DynamicMap)
         df = penguins[penguins["species"].isin(self.species)]
-        if df.empty:
-            return hv.Scatter([], kdims=["bill_length_mm"], vdims=["bill_depth_mm"]).opts(
-                responsive=True,
-            )
         return df.hvplot.scatter(
             x="bill_length_mm", y="bill_depth_mm", by="species",
             responsive=True,
@@ -126,7 +122,7 @@ If what changed genuinely isn't a Parameter you can bind or depend on, a `param.
 ### One Element Per DynamicMap
 
 - **Each independently changing plot gets its own reactive callback and DynamicMap**, even when the plots share widgets. A callback can be a `pn.bind` result or a `@param.depends` method. Keep text and tables outside the DynamicMaps, each with its own reference (a Parameter, `rx` expression, depends method, or bound callable). A DynamicMap callback returns a HoloViews/hvPlot object, never `pn.Column`, `pn.pane.Markdown`, or a mixture of those with a plot.
-- Returning mixed types (`hv.Scatter` sometimes, `hv.Overlay` other times) raises `AssertionError`.
+- Returning mixed types (`hv.Scatter` sometimes, `hv.NdOverlay` other times) raises `AssertionError`. The usual culprit is an empty-data branch; `df.hvplot.*(by=...)` on an empty frame already returns the normal type, so drop the branch.
 - Combining scatter + HLines inside `hv.Overlay([...])` loses hover tooltips.
 - Create one DynamicMap per element, combine with `*` at layout level. Each callback always returns the same element type.
 
@@ -158,12 +154,7 @@ class Dashboard(pn.viewable.Viewer):
 
     @param.depends("species")
     def _render_scatter(self):
-        df = self._filtered()
-        if df.empty:
-            return hv.Scatter([], kdims=["bill_length_mm"], vdims=["bill_depth_mm"]).opts(
-                responsive=True, height=300,
-            )
-        return df.hvplot.scatter(
+        return self._filtered().hvplot.scatter(
             x="bill_length_mm", y="bill_depth_mm", by="species",
             responsive=True, height=300,
         )
@@ -177,12 +168,10 @@ class Dashboard(pn.viewable.Viewer):
 
 ### Responsive Sizing
 
-hvPlot internally sets `width=700`. This conflicts with `responsive=True` if applied via `.opts()`.
-
-- **hvPlot**: pass `responsive=True` and `height=N` as **arguments to the hvplot call**, not via `.opts()`. hvPlot's default `width=700` persists through `.opts()` and can't be removed.
+- **hvPlot**: pass `responsive=True` and `height=N` as **arguments to the hvplot call**, never via `.opts()` or `hv.opts.defaults`. hvPlot writes its own `width=700` onto the element unless one of `responsive`/`aspect`/`frame_width`/`frame_height` is passed to the call, and that per-object value survives `.opts()` and outranks any session default. See [Session Defaults](../holoviews/SKILL.md#session-defaults) for what *can* be defaulted.
 - **Pure HoloViews**: `.opts(responsive=True, height=N)` is fine — HoloViews doesn't inject a default width.
 - Never set both `width` and `responsive=True` — `width` wins silently.
-- Set `sizing_mode="stretch_width"` on the `pn.pane.HoloViews`. To fill height as well (e.g. a chart that should occupy the whole page/`main` area), use `sizing_mode="stretch_both"` and omit `height` — the pane provides the vertical space and `responsive=True` fills it.
+- The pane infers `sizing_mode` from a responsive plot, but set `sizing_mode="stretch_width"` on `pn.pane.HoloViews` explicitly so the layout intent is visible. To fill height as well (e.g. a chart that should occupy the whole page/`main` area), use `sizing_mode="stretch_both"` and omit `height` — the pane provides the vertical space and `responsive=True` fills it.
 - **Overlays**: all elements must have consistent sizing. If one element has `responsive=True` and another has hvPlot's default `width=700`, the overlay warns "responsive mode could not be enabled". Pass `responsive=True, height=N` to every hvPlot call in the overlay.
 - **Multi-chart layouts** (`plot_a + plot_b`): use `.opts(shared_axes=False)` on the Layout and `linked_axes=False` on `pn.pane.HoloViews` when charts have different axis types (e.g. time series + categorical bars).
 
@@ -227,10 +216,11 @@ pn.extension()  # no 'matplotlib' needed
 ## Plotly
 
 - Add `"plotly"` to `pn.extension("plotly")`.
-- Match template to app theme, use transparent backgrounds:
+- Inside a `pn.ui.Page` or next to a `pn.ui.ThemeToggle`, `panel.ui` themes Plotly panes in the browser (backgrounds, fonts, gridlines, colorway) and follows the toggle, so don't set a template.
+- Outside `panel.ui`, pick the template from `pn.config.theme`. It is read once when the figure is built and doesn't follow a client-side toggle:
 
 ```python
-template = "plotly_dark" if pn.state.theme == "dark" else "plotly_white"
+template = "plotly_dark" if pn.config.theme == "dark" else "plotly_white"
 fig.update_layout(
     template=template,
     paper_bgcolor='rgba(0,0,0,0)',

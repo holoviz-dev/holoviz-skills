@@ -8,19 +8,18 @@ Symptom-indexed fixes for Panel/`panel.ui` apps that serve but misbehave *silent
 - [AttributeError during init (on_init ordering)](#attributeerror-during-init-on_init-ordering)
 - [TypeError: unexpected keyword argument (`panel.ui` params aren't universal)](#typeerror-unexpected-keyword-argument-panelui-params-arent-universal)
 - [First option can't be selected (selection widget with default=None)](#first-option-cant-be-selected-selection-widget-with-defaultnone)
-- [Select renders blank after setting .objects](#select-renders-blank-after-setting-objects)
-- [Date filter returns nothing / type error](#date-filter-returns-nothing-type-error)
+- [Date filter returns nothing or raises a type error](#date-filter-returns-nothing-or-raises-a-type-error)
 - [Markdown header flickers on hover](#markdown-header-flickers-on-hover)
-- [Component rebuilds / flickers on every change](#component-rebuilds-flickers-on-every-change)
+- [Component rebuilds or flickers on every change](#component-rebuilds-or-flickers-on-every-change)
 - [`pn.ui.Page` renders blank (no header/sidebar)](#pnuipage-renders-blank-no-headersidebar)
-- ["responsive mode could not be enabled" / won't resize](#responsive-mode-could-not-be-enabled-wont-resize)
+- ["responsive mode could not be enabled" or plot won't resize](#responsive-mode-could-not-be-enabled-or-plot-wont-resize)
 - [Tile/map plot renders blank inside a `panel.ui` layout](#tilemap-plot-renders-blank-inside-a-panelui-layout)
 - [Screenshot shows a loading spinner](#screenshot-shows-a-loading-spinner)
 - [Behavior or deprecation differs across versions](#behavior-or-deprecation-differs-across-versions)
 
 ## Widgets change but nothing updates (init ordering)
 
-A `.from_param()` widget created **before** `super().__init__(**params)`: its value still syncs, but `@param.depends`/`.watch()` never fire, so dependents go stale. Not widget-specific, not a `panel.ui` write-back bug — just ordering. Fix: create `.from_param()` widgets **after** `super()`.
+A `.from_param()` widget created **before** `super().__init__(**params)`: the instance parameters don't exist yet, so the widget binds to the **class** parameter. Moving it writes the class default (leaking into every later instance), while this instance's value never changes and its `@param.depends`/`.watch()` never fire. Not widget-specific, not a `panel.ui` write-back bug — just ordering. Fix: create `.from_param()` widgets **after** `super()`.
 
 ```python
 def __init__(self, **params):
@@ -28,7 +27,7 @@ def __init__(self, **params):
     self._toggle = pn.ui.RadioButtonGroup.from_param(self.param.chart_type)  # ✅ after super()
 ```
 
-Rule: bare panes before `super()`, `.from_param()` widgets after ([Viewer pattern](SKILL.md#viewer-class-pattern)).
+The same applies to *any* `self.param.<name>` reference before `super()`: `pn.pane.Markdown(self.param.title)`, `pn.ui.TextInput(value=self.param.query)` and `pn.bind(fn, self.param.x)` all bind to the class. Rule: bare panes before `super()`, anything that references `self.param` after ([Viewer pattern](SKILL.md#viewer-class-pattern)). An explicit `Base.__init__(self, **params)` counts as `super()`.
 
 ## AttributeError during init (on_init ordering)
 
@@ -37,24 +36,21 @@ Rule: bare panes before `super()`, `.from_param()` widgets after ([Viewer patter
 ## TypeError: unexpected keyword argument (`panel.ui` params aren't universal)
 
 ```
-TypeError: RadioButtonGroup.__init__() got an unexpected keyword argument 'variant'
+TypeError: CheckBoxGroup.__init__() got an unexpected keyword argument 'orientation'
 ```
 
-Raised from `param`'s `_setup_params`, so every frame is `parameterized.py` and none is `panel.ui` — only the last line is informative. Cause: assuming a param generalizes because a sibling widget has it. Verify instead of inferring — `'variant' in pn.ui.X.param`, `pn.ui.X.param.variant.objects`, `sorted(pn.ui.X.param)`.
+Raised from `param`'s `_setup_params`, so every frame is `parameterized.py` and none is `panel.ui` — only the last line is informative. Cause: assuming a param generalizes because a sibling widget has it. Verify instead of inferring — `'orientation' in pn.ui.X.param`, `pn.ui.X.param.variant.objects`, `sorted(pn.ui.X.param)`.
 
 | You wrote | Reality |
 |-----------|---------|
-| `RadioButtonGroup(variant=…)`, `CheckButtonGroup(variant=…)` | No `variant` — MUI `ToggleButtonGroup`s. Use `color`/`size`/`orientation`, `sx` for borders ([usage](using-panel-ui.md#components)) |
-| `CheckBoxGroup(orientation=…)` / `(size=…)` | Neither exists — use `inline=True/False` |
+| `CheckBoxGroup(orientation=…)`, `RadioBoxGroup(orientation=…)` | No `orientation` (the button groups have one) — use `inline=True/False` |
 | `Container(variant=…)`, `Switch(variant=…)`, `FloatSlider(variant=…)` | No `variant` on layouts, toggles or sliders |
 | `Tabs(variant="scrollable")` | Not on `pn.ui.Tabs` (it *is* on `TabMenu`) |
 | `Paper(color=…)` | No `color` — use `sx={"backgroundColor": …}` |
-| `pn.ui.Column(spacing=2)` | No `spacing` — set gap via `sx` |
+| `pn.ui.Column(spacing=2)` | No `spacing` (only `Grid` has it) — set gap via `sx` |
 | `Grid(ncols=…)` | Doesn't exist — use `size=` breakpoints |
 
-Values don't transfer either, where the param does exist: buttons `contained|outlined|text`, inputs `filled|outlined|standard`, `Paper`/`Card` `elevation|outlined`. A wrong *value* raises `ValueError` from the `Selector`, not this `TypeError`.
-
-**The silent variant of this bug:** `RadioButtonGroup`/`CheckButtonGroup` are the only `panel.ui` components carrying the legacy `button_style` alias with no real `variant` behind it, so `button_style="outlined"` is accepted and then dropped before it reaches the browser — no error, no effect.
+Values don't transfer either, where the param does exist: buttons `contained|outlined|text`, button groups `contained|outlined` (no `text`), inputs `filled|outlined|standard`, `Paper`/`Card` `elevation|outlined`. A wrong *value* raises `ValueError` from the `Selector`, not this `TypeError`.
 
 ## First option can't be selected (selection widget with default=None)
 
@@ -72,11 +68,7 @@ def _open(self, city):
         self.selected = city       # watcher builds content and opens
 ```
 
-## Select renders blank after setting .objects
-
-Assigning a **dict** to `Selector.objects` at runtime can leave display labels unpopulated. Fix: keep the param's `objects` a plain list of values, drive the widget's `options` (a `{label: value}` dict) directly, and reassign `value` to stay within the new set (see [`from_data`](designing-panel-architecture.md#the-from_data-factory)).
-
-## Date filter returns nothing / type error
+## Date filter returns nothing or raises a type error
 
 A date widget yields `datetime.date`, which doesn't compare cleanly to a pandas datetime column. Fix: wrap in `pd.Timestamp` first.
 
@@ -89,7 +81,7 @@ df = df[(df["date"] >= pd.Timestamp(start)) & (df["date"] <= pd.Timestamp(end))]
 
 The auto-generated header anchor renders on hover. Fix: `pn.pane.Markdown(..., disable_anchors=True)`.
 
-## Component rebuilds / flickers on every change
+## Component rebuilds or flickers on every change
 
 A `@param.depends` method (no `watch=True`) returns a *new* layout/widget each call, so the subtree is recreated. Fix: create panes once in `__init__` and update properties; use `pn.pane.Placeholder` when the content *type* varies. Full checklist: [Reviewing Panel Apps](reviewing-panel-apps.md#flickering-from-recreated-components).
 
@@ -99,7 +91,7 @@ Gating `__panel__`'s `Page` return on `if pn.state.served:` is a bug: the guard 
 
 `pn.state.served` is still the right check at **module level** of the served script, where your module *is* the caller — e.g. `if pn.state.served: App().servable()`. The rule is about where you call it, not the property being unreliable.
 
-## "responsive mode could not be enabled" / won't resize
+## "responsive mode could not be enabled" or plot won't resize
 
 hvPlot sets `width=700` internally; `.opts(responsive=True)` doesn't remove it, and mixing responsive + non-responsive elements in an overlay conflicts. Fix: pass `responsive=True, height=N` as **hvPlot call args** (not `.opts()`), on *every* overlay element, and never set both `width` and `responsive=True`. Pure-HoloViews `.opts(responsive=True, height=N)` is fine ([Responsive Sizing](plotting-in-panel.md#responsive-sizing)).
 
@@ -129,10 +121,12 @@ Open bug as of bokeh 3.9; verify it still reproduces before working around it.
 
 ## Screenshot shows a loading spinner
 
-The capture beat the render — a fixed `wait_for_timeout` instead of waiting on the `.pn-loading` overlay that `defer_load`/`loading_indicator`/`loading=True` add. Fix:
+The capture beat the render — a fixed `wait_for_timeout` instead of waiting on the `.pn-loading` overlay that `defer_load`/`loading_indicator`/`loading=True` add. Fix, with a Playwright locator so overlays inside Panel's shadow roots count too (`document.querySelector` doesn't see them):
 
 ```python
-page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=30000)
+from playwright.sync_api import expect
+
+expect(page.locator(".pn-loading")).to_have_count(0, timeout=30000)
 ```
 
 Full pattern: [Iterating on Panel Apps](iterating-on-panel-apps.md#screenshot-shows-a-loading-spinner).

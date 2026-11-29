@@ -66,7 +66,7 @@ class EditableRange(Viewer):
 
     def __panel__(self): return self._layout
 
-    @param.depends("value", watch=True)        # outer → inner
+    @param.depends("value", watch=True, on_init=True)   # outer → inner
     def _sync_widgets(self): self._start.value, self._end.value = self.value
 
     @param.depends("_start.value", "_end.value", watch=True)   # inner → outer
@@ -80,7 +80,7 @@ class EditableRange(Viewer):
 | Best For | Vanilla JS, D3, Leaflet | React ecosystem, complex state | Cross-platform (Jupyter+Panel) | `panel.ui` apps |
 | State Sync | `model.value`, `model.on('param', cb)` | `model.useState("param")` | `model.get/set/save_changes` | `model.useState("param")` |
 | Export | `export function render({model, el})` | `export function render({model, el})` | `export default { render }` | `export function render({model, el})` |
-| ESM attr | `_esm` | `_esm` | `_esm` | `_esm_base` |
+| ESM attr | `_esm` | `_esm` | `_esm` | `_esm` (inline) or `_esm_base` (file path) |
 
 ## When a JS Component Is Warranted
 
@@ -101,8 +101,9 @@ flatten rich content into label/secondary/icon.
 
 ## Recipe: a Clickable Rich Row (JSComponent)
 
-A reusable pattern for "selectable list row with rich content." Python side — plain params, derived
-fields as `@staticmethod`s so the component is self-contained and constructible from a domain dict:
+A reusable pattern for "selectable list row with rich content." Python side — plain params, with
+field derivation as `@staticmethod`s so the class carries its own record → params mapping and can be
+constructed as `AccountRow(record)`:
 
 ```python
 # pyright: reportAssignmentType=false
@@ -127,7 +128,7 @@ class AccountRow(JSComponent):
         super().__init__(**params)
 
     @staticmethod
-    def pills_for(deal):  # field-derivation lives on the class, not module scope
+    def pills_for(deal):
         ...
 ```
 
@@ -140,12 +141,11 @@ export function render({ model, el }) {
     const row = document.createElement("div");
     // ...set text from model.account / model.subline, append chips from model.pills...
     row.style.borderColor = model.active ? "#6d5cff" : "transparent";
-    row.onclick = () => model.send_event("select", {});   // → Python
+    row.onclick = (e) => model.send_event("select", e);   // → Python
     el.appendChild(row);
   }
   build();
-  model.on("active", build);                 // re-style on selection
-  model.on("account subline pills", build);  // rebuild if content changes
+  model.on(["active", "account", "subline", "pills"], build);  // one name or an array, no space-splitting
 }
 ```
 
@@ -177,40 +177,62 @@ class MyComponent(JSComponent):
 
 ## CDN Selection Guide (Critical)
 
-Libraries with plugin architectures (FullCalendar, ProseMirror, TipTap) break on esm.sh because each plugin gets its own copy of shared internals — prototype chain breaks silently.
+Use `esm.sh` for ES modules and `cdn.jsdelivr.net` for CSS files or raw assets. Avoid Skypack: it
+is unmaintained.
 
-- **Plugin-based libraries** → use `cdn.skypack.dev`. It deduplicates shared internals.
-- **Standalone or React libraries** → `esm.sh` is fine. Use `?external=react,react-dom` for React.
-- **CSS files or raw packages** → `cdn.jsdelivr.net`.
+By default esm.sh bundles each package's dependencies into it. Libraries with plugin architectures
+(FullCalendar, ProseMirror, TipTap) then break because every plugin carries its own copy of the
+core, and the prototype chain no longer matches. Signs: toolbar renders but content is blank,
+`"Class constructor X cannot be invoked without 'new'"`, works in plain HTML but breaks in Panel.
 
-Signs you hit this: toolbar renders but content is blank, `"Class constructor X cannot be invoked without 'new'"`, works in plain HTML but breaks in Panel.
+The fix is `?external=<core pkg>` on each plugin, so it imports the core as a bare specifier your
+import map resolves to the one shared copy. Map the core's subpaths too (trailing-slash entry),
+since plugins import `@fullcalendar/core/internal.js` and similar:
 
 ```python
-# ❌ FAILS with esm.sh — each plugin gets own copy of core
+# ❌ each plugin bundles its own copy of core
 _importmap = {"imports": {
     "@fullcalendar/core": "https://esm.sh/@fullcalendar/core@6.1.15",
     "@fullcalendar/daygrid": "https://esm.sh/@fullcalendar/daygrid@6.1.15",
 }}
 
-# ✅ WORKS with skypack — deduplicates core
+# ✅ plugins resolve core through the import map, so there is one copy
 _importmap = {"imports": {
-    "@fullcalendar/core": "https://cdn.skypack.dev/@fullcalendar/core@6.1.15",
-    "@fullcalendar/daygrid": "https://cdn.skypack.dev/@fullcalendar/daygrid@6.1.15",
+    "@fullcalendar/core": "https://esm.sh/@fullcalendar/core@6.1.15/index.js",
+    "@fullcalendar/core/": "https://esm.sh/@fullcalendar/core@6.1.15/",
+    "@fullcalendar/daygrid": "https://esm.sh/@fullcalendar/daygrid@6.1.15?external=@fullcalendar/core",
 }}
 ```
 
+For React libraries in a `ReactComponent`, see [ReactComponent](#reactcomponent-usestate): Panel
+handles `external=react` for you unless you add a query string.
+
 ## Event Handling
 
-Two patterns: **structured events** for simple actions, **message passing** for complex bidirectional communication.
+Two patterns: **DOM events** for forwarding a browser event, **message passing** for arbitrary payloads and bidirectional communication.
 
-### Structured Events (JS → Python)
+### DOM Events (JS → Python)
+
+`model.send_event(name, event)` serializes a *DOM event*, not an arbitrary object: the handler gets
+`target`, `currentTarget`, the event-type fields (e.g. `clientX`, `key`), and a CustomEvent's
+`detail`. A plain object's own keys are dropped, so `send_event('x', {timestamp})` followed by
+`event.data['timestamp']` raises `KeyError`. Pass data through a `CustomEvent` and read
+`event.data['detail']`, or use `send_msg` (below).
 
 ```javascript
-button.onclick = () => model.send_event('button_click', { timestamp: Date.now() });
+button.onclick = () => model.send_event('button_click', new CustomEvent('button_click', { detail: { timestamp: Date.now() } }));
 ```
 ```python
 def _handle_button_click(self, event):  # handler name must be _handle_{event_name}
-    print(f"Clicked at {event.data['timestamp']}")
+    print(f"Clicked at {event.data['detail']['timestamp']}")
+```
+
+The handler receives a bare `DOMEvent` with **no `.obj`**, so `event.obj.some_id` raises
+`AttributeError`. When many instances share one event name and an outside listener registers with
+`row.on_event("select", cb)`, bind a per-instance closure that captures the id:
+
+```python
+row.on_event("select", lambda event, deal_id=deal_id: setattr(self, "selected", deal_id))
 ```
 
 ### Python → JS Commands
@@ -225,7 +247,7 @@ model.on('msg:custom', (event) => {
 });
 ```
 
-### Message Passing (complex bidirectional)
+### Message Passing (JS → Python, arbitrary payloads)
 
 ```javascript
 // JS: multiple callback types routed through send_msg
@@ -269,24 +291,21 @@ class Container(JSComponent):
 
 ## JSComponent: State Sync and Lifecycle
 
+`render` is the only export Panel calls. Register lifecycle hooks with `model.on` inside it; lifecycle
+callbacks receive no arguments, so read sizes off `el`.
+
 ```javascript
 export function render({ model, el }) {
-    // Read/write: direct property access
     const val = model.value;
     model.value = 42;  // syncs to Python
-
-    // Subscribe to changes
     model.on('value', () => { el.textContent = model.value; });
-}
 
-// after_render — for measurements needing DOM dimensions
-export function after_render({ model, el }) {
-    initChart(el, el.clientWidth, el.clientHeight);
+    let chart;
+    model.on('after_render', () => { chart = initChart(el, el.clientWidth, el.clientHeight); });  // DOM is measured
+    model.on('resize', () => chart.resize(el.clientWidth, el.clientHeight));
+    const interval = setInterval(poll, 1000);
+    model.on('remove', () => clearInterval(interval));
 }
-
-// Lifecycle events
-model.on('resize', ({ width, height }) => { chart.resize(width, height); });
-model.on('remove', () => { clearInterval(interval); });
 ```
 
 ## ReactComponent: useState
@@ -300,8 +319,13 @@ export function render({ model }) {
 }
 ```
 
-- Don't import React — it's globally available.
-- Use `?external=react,react-dom` for external React libraries in `_importmap`.
+- Don't import React. Panel prepends `import * as React from "react"` to the compiled module, so an
+  explicit import fails with `SyntaxError: Identifier 'React' has already been declared`.
+- Leave `esm.sh` URLs in `_importmap` bare. Panel appends
+  `?deps=react@18.3.1,react-dom@18.3.1&external=react,react-dom` to any esm.sh URL without a `?`, so
+  the library shares Panel's React. If you add your own query string, Panel skips this and you must
+  add `external=react,react-dom` yourself, or hooks throw *Invalid hook call*. Details in
+  [Wrapping React Apps](wrapping-react-apps.md#the-_importmap-query-string-trap).
 
 For a `ReactComponent` that renders a whole app rather than one widget —
 embedding Panel components as children, compiling a bundle, and the shadow-DOM
@@ -320,33 +344,34 @@ export default {
 }
 ```
 
-- Always pin React versions: `?deps=react@18.2.0,react-dom@18.2.0`. Without pinning, esm.sh serves React 19 with breaking changes.
-
 ## MaterialUIComponent
 
-Uses `_esm_base` (not `_esm`) — builds on the `panel.ui` JS bundle. `@mui/material/` is pre-configured.
+A `ReactComponent` that shares the `panel.ui` React, MUI, and theme, so `@mui/material` imports
+need no import map entry. Put inline JSX in `_esm`; set `_esm_base` to a `.jsx` path (relative to the
+Python file) once the code moves to its own file. It reads `_esm_base or _esm`.
 
 ```python
 from panel.ui.base import MaterialUIComponent
 
 class StyledButton(MaterialUIComponent):
     label = param.String(default="Click me")
-    _esm_base = """
+    _esm = """
     import Button from "@mui/material/Button";
     export function render({ model }) {
         const [label] = model.useState("label");
-        return <Button variant="contained" onClick={() => model.send_event("click", {})}>{label}</Button>;
+        return <Button variant="contained" onClick={(e) => model.send_event("click", e)}>{label}</Button>;
     }
     """
 ```
 
 ### MUI Icons
 
-Use explicit icon imports with `?external=react`. Don't use trailing slash pattern with query params.
+Use explicit icon imports with `?external=react`, on the same major version as the bundled MUI
+(9.x). Don't use trailing slash pattern with query params.
 
 ```python
 _importmap = {"imports": {
-    "@mui/icons-material/Favorite": "https://esm.sh/@mui/icons-material@5.16.7/Favorite?external=react",
+    "@mui/icons-material/Favorite": "https://esm.sh/@mui/icons-material@9.6.0/Favorite?external=react",
 }}
 ```
 
@@ -355,31 +380,11 @@ Use inline `style` props for icon dimensions — MUI CSS classes may not load pr
 ## Key DOs and DON'Ts
 
 - Use external `.js`/`.jsx` files + `panel serve --dev` for hot reload. Use `panel compile` for production.
-- `_`-prefixed parameters still sync to JS (they're part of the data model), so a leading underscore only signals "not public API". Don't redeclare an inherited layout param with a different type (e.g. `margin = param.Integer(10)`): it becomes a data-model property and the real Bokeh `margin` is lost. Set `Cls.param.margin.default = 10` or pass `margin=` instead.
-- Prefer ESM imports over `__javascript__` — ESM is synchronous, `__javascript__` races with `render()`.
+- Prefer ESM imports over `__javascript__`: imports resolve before `render()` runs, while `__javascript__` races with it.
 - Don't mix API patterns between component types (e.g., `model.get()` in ReactComponent).
 - Set descriptive element IDs for Playwright testing.
 - Handle resize events for responsive components.
 - Clean up resources (intervals, listeners) in the `remove` lifecycle.
-- **`send_event` carries no source.** The Python handler receives a bare `DOMEvent` with **no
-  `.obj`** — reaching for `event.obj.some_id` raises `AttributeError`. When many instances share one
-  event name, bind a per-instance closure that captures the id, rather than reading it off the event:
-
-  ```python
-  # ❌ AttributeError: 'DOMEvent' object has no attribute 'obj'
-  row.on_event("select", lambda e: setattr(self, "selected", e.obj.deal_id))
-
-  # ✅ capture the id in a closure
-  def _make_handler(self, deal_id):
-      def handler(event):
-          self.selected = deal_id
-      return handler
-  row.on_event("select", self._make_handler(deal_id))
-  ```
-- **Shadow DOM defeats DOM scraping.** `panel.ui` renders into shadow roots, so Playwright
-  `document.querySelector` / `getByText` often can't reach inside a component and `boundingBox()` can
-  read `0×0`. Verify behavior by asserting on **Python-side param/state** (or a visible status pane
-  you bind for the test), not by scraping the rendered DOM.
-- **Keep components self-contained with `@staticmethod`.** Put field-derivation (e.g. `pills_for`,
-  `subline_for`) on the class as static methods, not module-level helpers, so the component carries
-  its own domain-dict → params mapping and can be constructed as `Row(record)`.
+- **Components render into shadow roots.** Playwright locators (`page.locator`, `get_by_text`)
+  pierce open shadow roots, but `document.querySelector` inside `page.evaluate` and XPath selectors
+  don't. Prefer locators, and assert on Python-side param state where you can.

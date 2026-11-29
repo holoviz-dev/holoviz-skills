@@ -1,20 +1,19 @@
 """Tests for layout_lint.py.
 
 Fixtures are hand-built HTML with a known, deliberately-planted violation
-(WRONG) and its fix (CORRECT) — there's no Panel/`panel.ui` available
-in this test environment to serve a real app against, but layout_lint.py has
-no Panel-specific knowledge: it only inspects live DOM/CSSOM through a real
-browser, so a plain static HTML page exercises exactly the same code path a
-served Panel app would. Fixtures load via `file://` (no HTTP server needed).
+(WRONG) and its fix (CORRECT), loaded via `file://` (no HTTP server needed).
+Panel renders most components inside open shadow roots, which is where a
+`document.querySelectorAll`-based walk goes blind, so the `shadow_*` fixtures
+build their content with `attachShadow` to exercise that path the way a served
+Panel app does; plain light-DOM fixtures alone would not.
 
 `clean_realistic` is a small dashboard-shaped page (header, sidebar, KPI row,
 button) checked across all three default widths — it must come back
 violation-free, since a false positive on ordinary-looking content is the
 failure mode that trains agents to ignore this tool.
 
-Run from this directory: `python test_layout_lint.py` (imports the sibling
-`layout_lint` module by plain name; requires `playwright install chromium`
-to have been run once).
+Run with `pytest test_layout_lint.py` or `python test_layout_lint.py` (requires
+pytest and `playwright install chromium` to have been run once).
 """
 
 from __future__ import annotations
@@ -24,7 +23,27 @@ import tempfile
 from pathlib import Path
 
 import layout_lint
+import pytest
 from playwright.sync_api import sync_playwright
+
+
+def _shadow_page(inner_html: str, nested: bool = False) -> str:
+    """A page whose content lives in an open shadow root, optionally two deep."""
+    inner = inner_html.replace("`", "\\`")
+    if nested:
+        script = f"""
+            const outer = document.getElementById('host').attachShadow({{mode: 'open'}});
+            outer.innerHTML = '<div id="inner-host"></div>';
+            const inner = outer.getElementById('inner-host').attachShadow({{mode: 'open'}});
+            inner.innerHTML = `{inner}`;"""
+    else:
+        script = f"""
+            document.getElementById('host').attachShadow({{mode: 'open'}}).innerHTML = `{inner}`;"""
+    return f"""<!doctype html><html>
+        <body style="margin:0; padding:40px; background:#ffffff;">
+        <div id="host"></div><script>{script}</script>
+        </body></html>"""
+
 
 # ---------------------------------------------------------------------------
 # Fixtures — one deliberately-planted violation per check, plus its fix
@@ -49,6 +68,17 @@ CASES: dict[str, dict] = {
             </body></html>""",
         "correct": """<!doctype html><html><body style="margin:0; padding:40px;">
             <button style="width:48px; height:48px;">x</button>
+            </body></html>""",
+    },
+    "thin_touch_target": {
+        # Wide but under the 24px minimum height; a 36px-tall one is fine.
+        "check": "TOUCH_TARGET_TOO_SMALL",
+        "width": 1400,
+        "wrong": """<!doctype html><html><body style="margin:0; padding:40px;">
+            <button style="width:200px; height:16px; padding:0;">Apply</button>
+            </body></html>""",
+        "correct": """<!doctype html><html><body style="margin:0; padding:40px;">
+            <button style="width:200px; height:36px;">Apply</button>
             </body></html>""",
     },
     "contrast": {
@@ -114,6 +144,60 @@ CASES: dict[str, dict] = {
             <p style="font-size:24px;">e</p>
             </body></html>""",
     },
+    "shadow_contrast": {
+        "check": "LOW_CONTRAST",
+        "width": 1400,
+        "wrong": _shadow_page('<p style="color:#bbbbbb; font-size:16px;">Hard to read</p>'),
+        "correct": _shadow_page('<p style="color:#222222; font-size:16px;">Easy to read</p>'),
+    },
+    "nested_shadow_contrast": {
+        "check": "LOW_CONTRAST",
+        "width": 1400,
+        "wrong": _shadow_page('<p style="color:#bbbbbb;">Hard to read</p>', nested=True),
+        "correct": _shadow_page('<p style="color:#222222;">Easy to read</p>', nested=True),
+    },
+    "shadow_touch_target": {
+        "check": "TOUCH_TARGET_TOO_SMALL",
+        "width": 1400,
+        "wrong": _shadow_page('<button style="width:20px; height:20px; padding:0;">x</button>'),
+        "correct": _shadow_page('<button style="width:48px; height:48px;">x</button>'),
+    },
+    "shadow_background_inherited_from_host": {
+        # The text sits in a shadow root whose host has the dark background, so
+        # the background walk must step from the shadow root up to its host.
+        "check": "LOW_CONTRAST",
+        "width": 1400,
+        "wrong": """<!doctype html><html><body style="margin:0; padding:40px;">
+            <div id="host" style="background:#333333;"></div><script>
+            document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+              '<p style="color:#555555;">Dark on dark</p>';
+            </script></body></html>""",
+        "correct": """<!doctype html><html><body style="margin:0; padding:40px;">
+            <div id="host" style="background:#333333;"></div><script>
+            document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+              '<p style="color:#ffffff;">Light on dark</p>';
+            </script></body></html>""",
+    },
+    "translucent_text": {
+        # rgba(0,0,0,0.3) renders light grey; scoring it as opaque black hides it.
+        "check": "LOW_CONTRAST",
+        "width": 1400,
+        "wrong": """<!doctype html><html><body style="margin:0; padding:40px; background:#fff;">
+            <p style="color:rgba(0, 0, 0, 0.3);">Faint text</p></body></html>""",
+        "correct": """<!doctype html><html><body style="margin:0; padding:40px; background:#fff;">
+            <p style="color:rgba(0, 0, 0, 0.87);">Readable text</p></body></html>""",
+    },
+    "translucent_background": {
+        # White text on a 10% black wash over white is near-white on white.
+        "check": "LOW_CONTRAST",
+        "width": 1400,
+        "wrong": """<!doctype html><html><body style="margin:0; padding:40px; background:#fff;">
+            <div style="background:rgba(0, 0, 0, 0.1); padding:8px;">
+            <p style="color:#ffffff;">Washed out</p></div></body></html>""",
+        "correct": """<!doctype html><html><body style="margin:0; padding:40px; background:#fff;">
+            <div style="background:rgba(0, 0, 0, 0.85); padding:8px;">
+            <p style="color:#ffffff;">Readable</p></div></body></html>""",
+    },
 }
 
 # A small dashboard-shaped page — header, sidebar (collapses under 600px),
@@ -170,6 +254,27 @@ ABSOLUTE_OVERLAY_HTML = """<!doctype html><html><body style="margin:0; padding:4
                 padding:4px 8px; border-radius:4px; font-size:12px;">Tooltip</div>
     </body></html>"""
 
+# cursor:pointer inherits into the icon inside a button; only the 48px button
+# is a touch target, not its 16px svg/path.
+ICON_BUTTON_HTML = _shadow_page(
+    '<button style="width:48px; height:48px; cursor:pointer;">'
+    '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg>'
+    "</button>"
+)
+
+# Material Icons renders a ligature name ("check_circle") as a glyph; it is
+# not text to score for contrast.
+ICON_FONT_HTML = """<!doctype html><html><body style="margin:0; padding:40px; background:#fff;">
+    <span style="font-family:'Material Icons'; color:#cccccc;">check_circle</span>
+    </body></html>"""
+
+# A fixed app bar over a padded main area is intentional overlap.
+FIXED_HEADER_HTML = """<!doctype html><html><body style="margin:0;">
+    <header style="position:fixed; top:0; left:0; right:0; height:56px; background:#1565c0;
+                   color:#fff;"><span style="background:#0d47a1;">Title</span></header>
+    <main style="padding-top:64px; background:#fafafa;"><p>Content</p></main>
+    </body></html>"""
+
 # A .pn-loading overlay that never clears must produce a LOAD_TIMEOUT
 # violation and let the run continue to other widths, not crash and discard
 # everything already collected.
@@ -177,106 +282,101 @@ STUCK_SPINNER_HTML = """<!doctype html><html><body>
     <div class="pn-loading" style="width:100px;height:100px;">stuck spinner, never clears</div>
     </body></html>"""
 
+# The same, but inside a shadow root, where Panel's nested panes put it.
+STUCK_SHADOW_SPINNER_HTML = _shadow_page(
+    '<div class="pn-loading" style="width:100px;height:100px;">stuck, in a shadow root</div>'
+)
+
 
 # ---------------------------------------------------------------------------
-# Runner
+# Tests
 # ---------------------------------------------------------------------------
 
 
-def _lint_html(browser, html: str, width: int) -> list[layout_lint.Violation]:
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        yield browser
+        browser.close()
+
+
+def _write_html(html: str) -> str:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False, encoding="utf-8") as f:
         f.write(html)
-        path = f.name
+        return f.name
+
+
+def _lint_html(browser, html: str, width: int) -> set[str]:
+    path = _write_html(html)
     page = browser.new_page()
     try:
         page.goto(f"file://{path}")
         page.set_viewport_size({"width": width, "height": layout_lint.VIEWPORT_HEIGHT})
-        page.wait_for_function("() => !document.querySelector('.pn-loading')", timeout=5000)
+        assert layout_lint.wait_for_panel_loaded(page, timeout=5000)
         page.wait_for_timeout(50)
         dom = page.evaluate(layout_lint.DOM_EXTRACT_JS)
-        return layout_lint.run_checks(dom, width)
+        return {v.check for v in layout_lint.run_checks(dom, width)}
     finally:
         page.close()
         Path(path).unlink(missing_ok=True)
 
 
-def run() -> int:
-    failures: list[str] = []
+@pytest.mark.parametrize("name", CASES)
+def test_wrong_fixture_triggers(browser, name):
+    case = CASES[name]
+    assert case["check"] in _lint_html(browser, case["wrong"], case["width"])
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
 
-        for name, case in CASES.items():
-            check = case["check"]
-            width = case["width"]
+@pytest.mark.parametrize("name", CASES)
+def test_correct_fixture_is_clean(browser, name):
+    case = CASES[name]
+    assert case["check"] not in _lint_html(browser, case["correct"], case["width"])
 
-            wrong_hits = {v.check for v in _lint_html(browser, case["wrong"], width)}
-            if check not in wrong_hits:
-                failures.append(
-                    f"[{name}] WRONG fixture did not trigger {check} "
-                    f"(got {wrong_hits or 'nothing'})"
-                )
 
-            correct_hits = {v.check for v in _lint_html(browser, case["correct"], width)}
-            if check in correct_hits:
-                failures.append(f"[{name}] CORRECT fixture incorrectly triggered {check}")
+@pytest.mark.parametrize("width", layout_lint.DEFAULT_WIDTHS)
+def test_clean_realistic(browser, width):
+    assert _lint_html(browser, CLEAN_REALISTIC_HTML, width) == set()
 
-        clean_hits: set[str] = set()
-        for width in layout_lint.DEFAULT_WIDTHS:
-            clean_hits |= {v.check for v in _lint_html(browser, CLEAN_REALISTIC_HTML, width)}
-        if clean_hits:
-            failures.append(
-                f"[clean_realistic] expected no violations across default widths, got {clean_hits}"
-            )
 
-        overlay_hits = {v.check for v in _lint_html(browser, ABSOLUTE_OVERLAY_HTML, 1400)}
-        if "ELEMENT_OVERLAP" in overlay_hits:
-            failures.append(
-                "[absolute_overlay_not_flagged] a position:absolute overlay (Tooltip/Dialog-"
-                f"shaped) incorrectly triggered ELEMENT_OVERLAP (got {overlay_hits})"
-            )
+def test_absolute_overlay_not_flagged(browser):
+    assert "ELEMENT_OVERLAP" not in _lint_html(browser, ABSOLUTE_OVERLAY_HTML, 1400)
 
-        browser.close()
 
-    # LOAD_TIMEOUT: a stuck .pn-loading overlay must be reported per width and
-    # must not crash the run or discard results from other widths.
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".html", delete=False, encoding="utf-8") as f:
-        f.write(STUCK_SPINNER_HTML)
-        stuck_path = f.name
+def test_fixed_header_not_flagged(browser):
+    assert "ELEMENT_OVERLAP" not in _lint_html(browser, FIXED_HEADER_HTML, 1400)
+
+
+def test_icon_font_not_scored_for_contrast(browser):
+    assert "LOW_CONTRAST" not in _lint_html(browser, ICON_FONT_HTML, 1400)
+
+
+def test_icon_inside_button_not_a_touch_target(browser):
+    assert "TOUCH_TARGET_TOO_SMALL" not in _lint_html(browser, ICON_BUTTON_HTML, 1400)
+
+
+@pytest.mark.parametrize(
+    "html", [STUCK_SPINNER_HTML, STUCK_SHADOW_SPINNER_HTML], ids=["light", "shadow"]
+)
+def test_load_timeout_reported_per_width(browser, html):
+    path = _write_html(html)
+    page = browser.new_page()
     try:
-        timeout_violations = layout_lint.lint_url(
-            f"file://{stuck_path}", widths=[1400, 768], timeout=1000
-        )
-        timeout_checks = [v.check for v in timeout_violations]
-        if timeout_checks != ["LOAD_TIMEOUT", "LOAD_TIMEOUT"]:
-            failures.append(
-                f"[load_timeout_resilience] expected a LOAD_TIMEOUT per width (2 total), "
-                f"got {timeout_checks}"
-            )
+        violations = layout_lint.lint_page(page, f"file://{path}", widths=[1400, 768], timeout=1000)
     finally:
-        Path(stuck_path).unlink(missing_ok=True)
+        page.close()
+        Path(path).unlink(missing_ok=True)
+    assert [v.check for v in violations] == ["LOAD_TIMEOUT", "LOAD_TIMEOUT"]
 
-    # Unreachable URL: must raise ConnectionError with a clear message, not an
-    # unhandled Playwright traceback.
+
+def test_unreachable_url_raises_connection_error(browser):
+    page = browser.new_page()
     try:
-        layout_lint.lint_url("http://localhost:1/nope", widths=[1400])
-        failures.append("[unreachable_url] expected ConnectionError, none was raised")
-    except ConnectionError:
-        pass
-    except Exception as e:  # noqa: BLE001 - deliberately broad: any other
-        # exception type here means the error wasn't translated to
-        # ConnectionError as intended.
-        failures.append(f"[unreachable_url] expected ConnectionError, got {type(e).__name__}: {e}")
-
-    # Each case contributes a WRONG and a CORRECT assertion; the extras are
-    # clean_realistic, absolute_overlay, load_timeout, and unreachable_url.
-    total = len(CASES) * 2 + 4
-    passed = total - len(failures)
-    print(f"{passed}/{total} passed")
-    for f in failures:
-        print(f"  FAIL: {f}")
-    return 1 if failures else 0
+        with pytest.raises(ConnectionError):
+            layout_lint.lint_page(page, "http://localhost:1/nope", widths=[1400])
+    finally:
+        page.close()
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(pytest.main([__file__, "-q"]))

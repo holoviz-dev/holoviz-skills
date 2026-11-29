@@ -26,6 +26,7 @@ Runtime and scale:
 - [Automatic Threading](#automatic-threading)
 - [Profiling](#profiling)
 - [Batching, Loading, and Memory](#batching-loading-and-memory)
+- [Staged Loading](#staged-loading)
 
 ## When to Reach for This
 
@@ -140,7 +141,7 @@ The payoff: `DataStore.filtered()` is testable without rendering any UI, and one
 def filtered(self): ...
 ```
 
-A view consumes that method as a reference rather than naming it in its own `@param.depends`: pass the bound method straight to a component (`pn.ui.Tabulator(self.data_store.filtered)`) or derive from it with `pn.rx(self.data_store.filtered).rx.pipe(len)`. Dotted paths only resolve to *parameters*, so `@param.depends("data_store.filtered")` raises `KeyError: 'filtered'`; to depend on it inside a view method, list the underlying params (`"data_store.data"`, `"data_store.filters.year"`, …). This is what lets state, transform, and view live in separate classes yet stay reactive. The objects must be linked via `ClassSelector` (or passed at construction) for the path to resolve.
+A view consumes that method as a reference rather than naming it in its own `@param.depends`: pass the bound method straight to a component (`pn.ui.Tabulator(self.data_store.filtered)`) or derive from it with `pn.rx(self.data_store.filtered).rx.pipe(len)`. Inside a view method, `@param.depends("data_store.filtered")` also works (it expands to that method's own dependencies), but listing the underlying params (`"data_store.data"`, `"data_store.filters.year"`, …) makes what triggers the view readable at a glance. This is what lets state, transform, and view live in separate classes yet stay reactive. The objects must be linked via `ClassSelector` (or passed at construction) for the path to resolve.
 
 ## The `from_data` Factory
 
@@ -176,13 +177,17 @@ class DataStore(param.Parameterized):
         ...
         self.filtered = self.data.loc[mask]
 
-# Table.__panel__ updates accordingly — bind to the param, not a method call:
+# Table updates accordingly — bind to the param, not a method call:
 class Table(View):
-    def __panel__(self):
-        return pn.widgets.Tabulator(
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._table = pn.ui.Tabulator(
             self.data_store.param.filtered, pagination="remote", page_size=12,
             sizing_mode="stretch_width",
         )
+
+    def __panel__(self):
+        return self._table
 ```
 
 ## Reactive Expressions (`pn.rx`)
@@ -192,7 +197,7 @@ For declarative *data pipelines* — as opposed to `pn.bind`, which wires inputs
 ```python
 rxdf = pn.rx(turbines)
 view = rxdf[rxdf.p_year.between(*year.rx()) & rxdf.p_cap.between(*capacity.rx())][cols]
-pn.widgets.Tabulator(view, pagination="remote", page_size=5)
+pn.ui.Tabulator(view, pagination="remote", page_size=5)
 ```
 
 Reach for `pn.rx` when the transform reads naturally as an expression; reach for `pn.bind`/`@param.depends` when it's a function or method.
@@ -225,7 +230,7 @@ Beyond `.from_param()` (see [Using `panel.ui`](using-panel-ui.md#key-differences
 
   ```python
   card = pn.ui.Card(title=state.param.title, visible=state.param.visible)
-  table = pn.widgets.Tabulator(df, page_size=self.param.page_size)
+  table = pn.ui.Tabulator(df, page_size=self.param.page_size)
   ```
 
 - **`widget.link(target, value="param_name")`** for one-way sync into another object's param when you only need one direction (cleaner than a manual `.param.watch`):
@@ -260,10 +265,12 @@ Each browser tab that connects to a served app gets its own **session** backed b
 
 ## Server-Side State and Scheduling
 
-Periodic callbacks, deferred execution (`pn.state.execute`), and session lifecycle hooks (`onload`, `on_session_created`/`on_session_destroyed`, `schedule_task`) all live on `pn.state` — see Panel's [Callbacks guide](https://panel.holoviz.org/how_to/callbacks/index.html). What agents get wrong:
+Periodic callbacks, deferred execution (`pn.state.execute`), session lifecycle hooks (`onload`, `on_session_created`/`on_session_destroyed`) and process-wide scheduled tasks (`schedule_task`) all live on `pn.state` — see Panel's [Callbacks guide](https://panel.holoviz.org/how_to/callbacks/index.html). What agents get wrong:
 
 - `pn.state.add_periodic_callback(fn, period=...)` — `period` is in **milliseconds**. A callback registered inside a session is stopped automatically when that session is destroyed; keep the returned handle only to `.stop()` it early or toggle `.running`.
-- Use `pn.state.execute(fn)` to defer heavy work off a callback so the UI stays responsive instead of blocking until the handler returns.
+- `pn.state.execute(fn)` with the default `schedule="auto"` still runs a sync `fn` on the event loop, so a slow `fn` blocks every session on that process just the same. To keep the UI responsive, make `fn` `async` (awaiting the slow I/O), or pass `schedule="thread"`, which requires `pn.extension(nthreads=N)` and raises otherwise.
+- `pn.state.schedule_task(name, fn, period=...)` is **process-global**, not a per-session hook: it runs once per server process no matter how many sessions call it (it is idempotent by `name`). Don't define `fn` in the served script, which is torn down with each session; import it from a module or register it in a `panel serve --setup` script.
+- `pn.state.on_session_created(fn)` raises `RuntimeError` when called from inside a session, i.e. from the app script itself. Register it in a `--setup` script, or before `pn.serve(...)`.
 
 ## URL State Sync
 
@@ -282,7 +289,7 @@ if pn.state.location:
 Gotchas:
 
 - **Guard with `if pn.state.location:`.** It's `None` outside a served app (a notebook cell, `python app.py` without a server context, some embeddings) — calling `.sync()` unconditionally raises at import time in those contexts.
-- **Only *changed* parameters appear in the URL.** A freshly loaded page at its default state shows a bare URL with no query string, so "copy this link" reproduces a state the user actually altered, not the literal defaults. If every visit needs the full state in the URL, set the query params explicitly (e.g. in an `onload` hook) rather than relying on defaults to show up on their own.
+- **Every synced value is written, defaults included.** `.sync()` pushes all non-`None` values into the query string immediately, so even a fresh page reads `?y=2020&r=North`. Sync only the params worth sharing; a long list makes every URL long.
 - **Values are JSON-encoded going out.** A synced param holding something without a JSON representation (a custom class, a DataFrame) raises when it changes. Sync only JSON-safe types — numbers, strings, bools, and lists/dicts of those — and keep richer state (like a `param.DataFrame`) derived from the synced params rather than synced directly.
 - **`Selector` options that look like integers can misresolve on load** — restoring `?region=01` coerces to the int `1` before matching against string options and fails. Prefer non-numeric option strings for anything synced to the URL.
 
@@ -322,7 +329,7 @@ Warm the cache before the first visitor with `panel serve --warm` (and `--setup 
 
 ## Automatic Threading
 
-`pn.extension(nthreads=N)` dispatches every event onto a thread pool automatically — no manual thread management (details in the [Concurrency guide](https://panel.holoviz.org/how_to/concurrency/index.html)). The non-obvious bit: `nthreads=0` auto-sizes to `min(32, os.cpu_count() + 4)`. Use threading for CPU-bound callbacks; prefer `async`/`await` for I/O.
+`pn.extension(nthreads=N)` dispatches every event onto a thread pool automatically — no manual thread management (details in the [Concurrency guide](https://panel.holoviz.org/how_to/concurrency/index.html)). The non-obvious bit: `nthreads=0` auto-sizes to `min(32, os.cpu_count() + 4)`. Threads help when callbacks would otherwise block the event loop: synchronous I/O (a blocking DB driver, `requests`) or compute that releases the GIL (NumPy, pandas, Polars, DuckDB). Pure-Python compute holds the GIL, so threads won't parallelize it. When the I/O library is awaitable, write `async` callbacks instead; they need no thread pool.
 
 ## Profiling
 
@@ -332,120 +339,37 @@ Profile a callback with `@pn.io.profile("name", engine=...)` (engines: `pyinstru
 
 - **Batch updates:** wrap multiple component assignments in `pn.io.hold()` so they trigger a single redraw instead of one per assignment — see [panel/SKILL.md](SKILL.md#performance).
 
-- **Defer heavy components:** `pn.extension(defer_load=True, loading_indicator=True)` renders the page first and loads slow panes afterward with a spinner.
+- **Defer heavy components:** `pn.extension(defer_load=True, loading_indicator=True)` renders the page first and evaluates *rendered functions* (`pn.bind` output and `@param.depends` methods placed in a layout) afterward, with a spinner. Panes and widgets you construct directly are not deferred; wrap a slow one in a function to defer it.
 - **Loading spinner:** wrap a slow update in the component's `loading` flag — `with self._main.param.update(loading=True): ...` sets it on enter and reverts on exit. **Caveat:** a synchronous callback won't flush the spinner until it returns; make the slow work `async` if you need it visible *during* the load.
 - **Memory:** cap streaming history, call `pn.state.clear_caches()` when appropriate, and schedule periodic restarts for long-running deployments.
 
-### Eager Init
+## Staged Loading
 
-When the app has a landing page (search-first, login, etc.), move connection setup and reference-data loads into a background task so the first real action skips the cold-start cost:
+When one part of the app is far slower than the rest, stage the work so the first screen never waits on it:
 
-```python
-import threading
+- **Warm up after the page is served.** Start connection setup and reference-data loads from `pn.state.onload`, not from `__init__`, so construction returns at once. Create the shared resource under a `threading.Lock` so a request arriving before warm-up finishes waits on the lock instead of opening a second connection. Outside a server, `onload` runs the callback immediately, so headless smoke tests still work.
 
-class MyApp(pn.viewable.Viewer):
-    def __init__(self, **params):
-        super().__init__(**params)
-        self._con = None
-        self._init_lock = threading.Lock()
-        asyncio.ensure_future(self._eager_init())
+  ```python
+  import asyncio
+  import threading
 
-    async def _eager_init(self):
-        try:
-            await asyncio.to_thread(self._warm_connection)
-        except Exception:
-            pass  # will retry on first query
+  class MyApp(pn.viewable.Viewer):
+      def __init__(self, **params):
+          super().__init__(**params)
+          self._con = None
+          self._init_lock = threading.Lock()
+          pn.state.onload(self._warm_up)
 
-    def _warm_connection(self):
-        with self._init_lock:
-            if self._con is None:
-                self._con = self._connect()
-```
+      async def _warm_up(self):
+          await asyncio.to_thread(self._connection)
 
-The `threading.Lock` prevents a search that arrives before init finishes from creating a duplicate connection — it blocks on the lock instead. The query method calls the same `_warm_connection()`; if init is done, the lock is free and the inner check is false.
+      def _connection(self):
+          with self._init_lock:
+              if self._con is None:
+                  self._con = connect()
+          return self._con
+  ```
 
-### Two-Phase Rendering
-
-When one component is orders of magnitude heavier than others (a datashader map vs. an ECharts chart), don't make the user wait for everything:
-
-**Phase 1** — lightweight results:
-```python
-# Tables and KPIs appear immediately
-self.shell.kpis = kpis
-with pn.io.hold():
-    self._records_table.value = records
-    self._state_chart.object = bar_config
-# Clear loading on visible tabs
-with pn.io.hold():
-    self._chart.loading = False
-    self._table.loading = False
-```
-
-**Phase 2** — heavy map (background):
-```python
-await asyncio.sleep(0)  # yield so phase 1 flushes
-element = await asyncio.to_thread(self._build_map, data)
-self._map.object = element
-self._map.loading = False
-```
-
-### Tab-Aware Loading
-
-With `pn.ui.Tabs(dynamic=True)`, inactive tabs don't render. Exploit this by putting the heaviest pane on a non-default tab:
-
-1. Default tab = lightweight (ECharts bar chart: ~0.03s)
-2. Map tab = heavy (HoloViews/datashader: 2–7s Bokeh serialize)
-3. Phase 2 builds the map in the background
-4. Map serializes only when the user clicks the tab
-
-Start with a bare basemap as the initial map object so the Map tab always has something instant to show. Phase 2 replaces it with the data overlay.
-
-### ReactComponent Params Outside hold()
-
-`pn.io.hold()` batches Bokeh model syncs but may not flush ReactComponent param changes. Always set shell params outside the hold block:
-
-```python
-# ✅ ReactComponent params flush immediately
-self.shell.kpis = kpis
-self.shell.count_message = "95,173 records"
-
-# ✅ Bokeh widgets batched together
-with pn.io.hold():
-    self._records_table.value = records
-    self._chart.object = config
-```
-
-### Loading Flag Discipline
-
-Loading flags must always clear regardless of code path. Use try/finally — `finally` runs whether `_do_search` succeeds, raises, or returns early from a stale check:
-
-```python
-async def _update(self, _nonce):
-    with pn.io.hold():
-        self._chart.loading = True
-        self._table.loading = True
-    try:
-        await self._do_search(street)  # clears loading internally after phase 1
-    except Exception as exc:
-        self.shell.count_message = f"Query failed: {exc}"
-    finally:
-        with pn.io.hold():
-            self._chart.loading = False
-            self._table.loading = False
-```
-
-Setting `False` on something already `False` (because `_do_search` cleared it in phase 1) is a no-op — the `finally` is a safety net, not the primary clear.
-
-### Split Build Methods
-
-Separate table processing (FIPS decoding, column renaming — no geometry) from map building (WKB decode, projection, rasterize pipeline). This lets phase 1 return results without touching geometry:
-
-```python
-def _build_tables(self, sel, by_state):
-    """DataFrames only. <0.1s."""
-    ...
-
-def _build_map(self, sel):
-    """WKB → project → spatialpandas → rasterize. 1–2s."""
-    ...
-```
+- **Render in two phases.** Split the build into a cheap part (tables, KPIs, small charts) and a heavy part (a datashaded map, a large plot). In an `async` callback, publish the cheap results, `await asyncio.sleep(0)` so they flush to the browser, then build the heavy part with `await asyncio.to_thread(...)` and assign it last. Keep the two builders as separate methods so the cheap path never touches the heavy data.
+- **Put the heaviest view on a non-default tab.** With `pn.ui.Tabs(dynamic=True)` only the active tab renders, so a light default tab makes the app feel instant while the heavy one serializes on first click. Give the heavy pane a cheap placeholder (a bare basemap, an empty frame) to show until its data arrives.
+- **Always clear loading flags.** Set `loading=True` before the work and clear it in a `finally`, so an exception or an early return for a stale request can't leave a spinner up forever. Clearing a flag that is already `False` is a no-op.

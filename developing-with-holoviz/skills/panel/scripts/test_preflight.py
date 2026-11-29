@@ -5,10 +5,8 @@ reviewing-panel-apps.md and troubleshooting-panel-apps.md, so this suite doubles
 the lint tool agree with the docs it enforces": a rule that doesn't fire on its
 own documented WRONG example, or fires on its CORRECT one, is a bug in the rule.
 
-Run from this directory: `python test_preflight.py` (imports the sibling
-`preflight` module by plain name, so it must be run from inside `scripts/`,
-not from an arbitrary cwd). No pytest required, though `pytest test_preflight.py`
-also works.
+Run with `pytest test_preflight.py` (pytest puts this directory on sys.path, so
+it works from any cwd) or `python test_preflight.py` from inside `scripts/`.
 """
 
 from __future__ import annotations
@@ -18,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import preflight
+import pytest
 
 # ---------------------------------------------------------------------------
 # Fixtures — copied verbatim from reviewing-panel-apps.md / troubleshooting-panel-apps.md
@@ -119,20 +118,7 @@ class C:
     def add(self, item):
         self.items = self.items + [item]
 """,
-        "check": "MUTATING_PARAM_LIST",
-    },
-    "dict_selector_objects": {
-        "wrong": """
-class C:
-    def load(self, df):
-        self.param.manufacturers.objects = {"Ford": "F", "GM": "G"}
-""",
-        "correct": """
-class C:
-    def load(self, df):
-        self.param.manufacturers.objects = sorted(df["manufacturer"].unique().tolist())
-""",
-        "check": "DICT_SELECTOR_OBJECTS",
+        "check": "MUTATING_PARAM_METHOD",
     },
     "radio_default_none": {
         "wrong": """
@@ -299,11 +285,312 @@ class C:
 """,
         "expect_checks": set(),
     },
+    "helper_only_called_under_hold_not_flagged": {
+        # examples/dashboard.py `_update_kpis` / wizard.py `_update_controls`:
+        # every caller already holds, and hold is reentrant.
+        "src": """
+import panel as pn
+
+class C:
+    def _refresh(self, *events):
+        with pn.io.hold():
+            self._stepper.items = []
+            self._update_controls()
+
+    def _other(self):
+        with pn.io.hold():
+            self._update_controls()
+
+    def _update_controls(self):
+        self._back_btn.visible = False
+        self._next_btn.label = "Submit"
+        self._alert.visible = True
+""",
+        "expect_checks": set(),
+    },
+    "helper_also_called_outside_hold_flagged": {
+        "src": """
+import panel as pn
+
+class C:
+    def _refresh(self):
+        with pn.io.hold():
+            self._update_controls()
+
+    def _other(self):
+        self._update_controls()
+
+    def _update_controls(self):
+        self._back_btn.visible = False
+        self._next_btn.label = "Submit"
+        self._alert.visible = True
+""",
+        "expect_checks": {"MISSING_HOLD"},
+    },
+    "helper_passed_as_callback_flagged": {
+        # Referenced without a call: the watcher invokes it outside any hold.
+        "src": """
+import panel as pn
+
+class C:
+    def __init__(self):
+        self._btn.on_click(self._update_controls)
+        with pn.io.hold():
+            self._update_controls()
+
+    def _update_controls(self, *events):
+        self._back_btn.visible = False
+        self._next_btn.label = "Submit"
+        self._alert.visible = True
+""",
+        "expect_checks": {"MISSING_HOLD"},
+    },
+    "helper_never_called_flagged": {
+        "src": """
+class C:
+    def _update_controls(self):
+        self._back_btn.visible = False
+        self._next_btn.label = "Submit"
+        self._alert.visible = True
+""",
+        "expect_checks": {"MISSING_HOLD"},
+    },
+    "bind_to_function_returning_layout": {
+        # The SKILL.md headline case.
+        "src": """
+import panel as pn
+
+def make_entire_dashboard(selection):
+    return pn.ui.Column(pn.ui.Typography(selection))
+
+selector = pn.ui.Select(options=["a", "b"])
+pn.ui.Column(pn.bind(make_entire_dashboard, selector)).servable()
+""",
+        "expect_checks": {"FLICKER_RECREATED_LAYOUT"},
+    },
+    "bind_to_method_returning_pane_in_list_kwarg": {
+        "src": """
+import panel as pn
+
+class App:
+    def _view(self, value):
+        return pn.pane.Markdown(f"**{value}**")
+
+    def __panel__(self):
+        return pn.ui.Page(main=[pn.bind(self._view, self._select)])
+""",
+        "expect_checks": {"FLICKER_RECREATED_LAYOUT"},
+    },
+    "bind_to_function_returning_value_not_flagged": {
+        # Returning a plain value lets Panel update one pane in place.
+        "src": """
+import panel as pn
+
+def summary(selection):
+    return f"**{selection}**"
+
+selector = pn.ui.Select(options=["a", "b"])
+pn.ui.Column(pn.ui.Markdown(pn.bind(summary, selector)))
+""",
+        "expect_checks": set(),
+    },
+    "bind_to_unresolvable_function_not_flagged": {
+        "src": """
+import panel as pn
+from views import make_view
+
+pn.ui.Column(pn.bind(make_view, 1))
+""",
+        "expect_checks": set(),
+    },
+    "depends_returns_from_param_widget": {
+        # reviewing-panel-apps.md's Placeholder WRONG example.
+        "src": """
+import param
+import panel as pn
+
+class C:
+    @param.depends("mode")
+    def _details(self):
+        if self.mode == "A":
+            return pn.ui.FloatInput.from_param(self.param.amount)
+        return pn.ui.Typography("No input needed")
+""",
+        "expect_checks": {"FLICKER_RECREATED_LAYOUT"},
+    },
+    "depends_returns_pmui_dialog": {
+        "src": """
+import param
+import panel_material_ui as pmui
+
+class C:
+    @param.depends("open")
+    def _dialog(self):
+        return pmui.Dialog("hi", open=self.open)
+""",
+        "expect_checks": {"FLICKER_RECREATED_LAYOUT"},
+    },
+    "depends_returns_plain_value_not_flagged": {
+        "src": """
+import param
+import panel as pn
+
+class C:
+    @param.depends("x")
+    def _view(self):
+        return pn.bind(len, self.x)
+""",
+        "expect_checks": set(),
+    },
+    "selector_default_none_from_param": {
+        "src": """
+import param
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    city = param.Selector(default=None, objects=["Paris", "Rome"])
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._radio = pn.ui.RadioBoxGroup.from_param(self.param.city)
+        self._select = pn.ui.Select.from_param(self.param.city)
+""",
+        "expect_checks": {"RADIO_DEFAULT_NONE"},
+    },
+    "selector_real_default_from_param_not_flagged": {
+        "src": """
+import param
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    city = param.Selector(default="Paris", objects=["Paris", "Rome"])
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._radio = pn.ui.RadioBoxGroup.from_param(self.param.city)
+""",
+        "expect_checks": set(),
+    },
+    "selector_default_none_autocomplete_not_flagged": {
+        # AutocompleteInput is the documented fix: it stays None.
+        "src": """
+import param
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    city = param.Selector(default=None, objects=["Paris", "Rome"])
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._input = pn.ui.AutocompleteInput.from_param(self.param.city)
+""",
+        "expect_checks": set(),
+    },
+    "select_value_none": {
+        "src": """
+import panel as pn
+
+w = pn.ui.Select(options=["a", "b"], value=None)
+""",
+        "expect_checks": {"RADIO_DEFAULT_NONE"},
+    },
+    "explicit_base_init_is_super": {
+        "src": """
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    def __init__(self, **params):
+        self._toggle = pn.ui.RadioButtonGroup.from_param(self.param.chart_type)
+        pn.viewable.Viewer.__init__(self, **params)
+""",
+        "expect_checks": {"FROM_PARAM_BEFORE_SUPER"},
+    },
+    "explicit_base_init_then_from_param_not_flagged": {
+        "src": """
+import panel as pn
+
+class C(Base):
+    def __init__(self, **params):
+        Base.__init__(self, **params)
+        self._toggle = pn.ui.RadioButtonGroup.from_param(self.param.chart_type)
+""",
+        "expect_checks": set(),
+    },
+    "any_param_reference_before_super": {
+        "src": """
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    def __init__(self, **params):
+        self._md = pn.pane.Markdown(self.param.title)
+        self._text = pn.ui.TextInput(value=self.param.query)
+        self._count = pn.bind(len, self.param.items)
+        super().__init__(**params)
+""",
+        "expect_checks": {"FROM_PARAM_BEFORE_SUPER"},
+        "expect_count": 3,
+    },
+    "param_methods_before_super_not_flagged": {
+        "src": """
+import panel as pn
+
+class C(pn.viewable.Viewer):
+    def __init__(self, **params):
+        params = {**self.param.values(), **params}
+        super().__init__(**params)
+""",
+        "expect_checks": set(),
+    },
+    "mutation_methods_flagged": {
+        "src": """
+class C:
+    def f(self, item):
+        self.items.extend([item])
+        self.items.insert(0, item)
+        self.items.pop()
+        self.items.remove(item)
+        self.items.sort()
+        self.items.clear()
+        self.mapping.update({"a": 1})
+        self.mapping.update(a=1)
+""",
+        "expect_checks": {"MUTATING_PARAM_METHOD"},
+        "expect_count": 8,
+    },
+    "placeholder_update_and_param_update_not_flagged": {
+        "src": """
+class C:
+    def f(self, step):
+        self.content.update(step)
+        self.param.update(x=1)
+""",
+        "expect_checks": set(),
+    },
+    "slider_in_component_module_not_flagged": {
+        # A component module of a multi-file app; app.py sets throttled.
+        "src": """
+import panel as pn
+
+class Controls(pn.viewable.Viewer):
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._slider = pn.ui.IntSlider(start=0, end=10)
+""",
+        "expect_checks": set(),
+    },
+    "slider_in_servable_module_flagged": {
+        "src": """
+import panel as pn
+
+pn.ui.IntSlider(start=0, end=10).servable()
+""",
+        "expect_checks": {"MISSING_THROTTLED"},
+    },
 }
 
 
 # ---------------------------------------------------------------------------
-# Runner
+# Tests
 # ---------------------------------------------------------------------------
 
 
@@ -317,35 +604,34 @@ def _lint_source(source: str) -> list[preflight.Violation]:
         Path(path).unlink(missing_ok=True)
 
 
-def run() -> int:
-    failures: list[str] = []
+@pytest.mark.parametrize("name", CASES)
+def test_wrong_fixture_triggers(name):
+    case = CASES[name]
+    assert case["check"] in {v.check for v in _lint_source(case["wrong"])}
 
-    for name, case in CASES.items():
-        check = case["check"]
 
-        wrong_hits = {v.check for v in _lint_source(case["wrong"])}
-        if check not in wrong_hits:
-            failures.append(
-                f"[{name}] WRONG fixture did not trigger {check} (got {wrong_hits or 'nothing'})"
-            )
+@pytest.mark.parametrize("name", CASES)
+def test_correct_fixture_is_clean(name):
+    case = CASES[name]
+    assert case["check"] not in {v.check for v in _lint_source(case["correct"])}
 
-        correct_hits = {v.check for v in _lint_source(case["correct"])}
-        if check in correct_hits:
-            failures.append(f"[{name}] CORRECT fixture incorrectly triggered {check}")
 
-    for name, case in REGRESSIONS.items():
-        hits = {v.check for v in _lint_source(case["src"])}
-        expected = case["expect_checks"]
-        if hits != expected:
-            failures.append(f"[{name}] expected checks {expected or 'none'}, got {hits or 'none'}")
+@pytest.mark.parametrize("name", REGRESSIONS)
+def test_regression(name):
+    case = REGRESSIONS[name]
+    violations = _lint_source(case["src"])
+    assert {v.check for v in violations} == case["expect_checks"]
+    if "expect_count" in case:
+        assert len(violations) == case["expect_count"]
 
-    total = len(CASES) * 2 + len(REGRESSIONS)
-    passed = total - len(failures)
-    print(f"{passed}/{total} passed")
-    for f in failures:
-        print(f"  FAIL: {f}")
-    return 1 if failures else 0
+
+EXAMPLES = sorted((Path(__file__).parent.parent / "examples").glob("*.py"))
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[p.name for p in EXAMPLES])
+def test_example_is_clean(path):
+    assert [v.format(path.name) for v in preflight.lint_file(str(path))] == []
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(pytest.main([__file__, "-q"]))
