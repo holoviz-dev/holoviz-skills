@@ -116,7 +116,7 @@ Not affected for script apps served without `--dev`/`--autoreload`, or when the 
 
 Look for: `authorize_callback`, `pn.config.authorize_callback`, and uses of `pn.state.user`, `pn.state.user_info` or `is_guest` in access decisions.
 
-Affected when auth is enabled (OAuth, basic auth, PAM or another Panel provider; guest access need not be on), the attacker has a login, and the decision is one a user named `guest` passes: a deny-list (`if user in BLOCKED: return False`), an attribute check where a missing attribute passes, or per-user quotas. Not affected with no auth, an allow-list that excludes `guest`, or no identity-based decisions. Workaround: rewrite the check as an allow-list that rejects `guest`.
+Affected when auth is enabled (OAuth, basic auth, PAM or another Panel provider), guest access is not enabled for the app (no `--oauth-optional` or `--oauth-guest-endpoints` covering it), the attacker has a login, and the decision is one a user named `guest` passes: a deny-list (`if user in BLOCKED: return False`), an attribute check where a missing attribute passes, or per-user quotas. Not affected with no auth, guest access enabled for the app, an allow-list that excludes `guest`, or no identity-based decisions. Workaround: rewrite the check as an allow-list that rejects `guest`.
 
 ### GHSA-w949-xvvf-fg5p: Lumen YAML spec code execution (high)
 
