@@ -57,6 +57,10 @@
   prompt: Write a minimal reproducer for a Panel bug report where a Tabulator's selection is lost after its filter changes.
   expect: [contributing-to-holoviz, minimal-example]
 
+- id: security_review
+  prompt: Is my Panel app and its deployment affected by the Panel security advisories released today?
+  expect: [developing-with-holoviz]
+
 - id: new_skill
   prompt: Add a new sub-skill for Datashader to the holoviz-skills repository.
   expect: [creating-custom-holoviz-skills]
