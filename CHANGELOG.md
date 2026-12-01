@@ -14,6 +14,7 @@ in-progress notes so it is skipped by the extraction.
 
 ### Added
 
+- **Security review** — a `security-review` sub-skill walks an agent through checking a Panel or Lumen app and its deployment against the advisories fixed in Panel 1.9.6, 1.10.2 and 1.11.2 and Lumen 1.4.1, reporting each as affected, not affected or needing a human check, with the fix, plus a server hardening checklist.
 - **Problem, value, solution explainers** — the explanatory-video reference covers a sales
   grid (one row per product, revealed cell by cell on the narration), with rules from review:
   ground problems in customer notes, name the problem's cost, keep the value to what the

@@ -46,6 +46,7 @@ nav = [
       "developing-with-holoviz/holoviews/index.md",
       { "Decluttering Plots" = "developing-with-holoviz/holoviews/decluttering-plots.md" },
     ] },
+    { "Reviewing Panel and Lumen Deployments for Security Issues" = "developing-with-holoviz/security-review.md" },
   ] },
   { "Contributing to HoloViz" = [
     "contributing-to-holoviz/index.md",

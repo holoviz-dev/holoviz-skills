@@ -4,7 +4,7 @@ description: Route to HoloViz sub-skills. Use for ANY task involving interactive
 user-invocable: true
 argument-hint: "[what to build — e.g. dashboard, plot a DataFrame, custom component]"
 metadata:
-  version: "2026.11.12"
+  version: "2026.12.01"
   author: holoviz
 ---
 
@@ -53,6 +53,7 @@ A single request often spans multiple skills. Read ALL that apply. Paths below a
 | Serve, screenshot, verify rendered output, benchmark startup, and debug a Panel app in a dev loop | `skills/panel/SKILL.md` + `skills/panel/iterating-on-panel-apps.md` |
 | Structure or scale a larger app — multiple views over shared state, sessions, caching, threading, deployment | `skills/panel/SKILL.md` + `skills/panel/designing-panel-architecture.md` |
 | Migrate an existing plain-Panel app to `panel.ui` (start with the `panel migrate` codemod) | `skills/panel/SKILL.md` + `skills/panel/migrating-to-panel-ui.md` |
+| Check a Panel or Lumen app or deployment against the security advisories, or harden a Panel server | `skills/security-review/SKILL.md` + `skills/panel/SKILL.md` |
 | Debug a Panel app that serves but misbehaves — nothing updates, blank Page, flicker, screenshot spinner, version/deprecation surprises | `skills/panel/SKILL.md` + `skills/panel/troubleshooting-panel-apps.md` |
 
 ## Skill Map
@@ -63,3 +64,4 @@ A single request often spans multiple skills. Read ALL that apply. Paths below a
 | [hvplot](skills/hvplot/SKILL.md) | `.hvplot` accessor, hover tooltips, styling, big data, timeseries, subplots |
 | [holoviews](skills/holoviews/SKILL.md) | Elements, `.opts()`, session defaults (`hv.opts.defaults`), hover tooltips, formatters, Bokeh tools, DynamicMap, streams, link_selections, decluttering plots |
 | [panel](skills/panel/SKILL.md) | Static layout, reactivity, widgets, defaults, templates, serving, performance, plotting gotchas; 14 topic references indexed in its own References section |
+| [security-review](skills/security-review/SKILL.md) | Checking Panel and Lumen apps and deployments against the December 2026 advisories, server hardening |
