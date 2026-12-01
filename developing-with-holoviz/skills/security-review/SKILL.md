@@ -40,7 +40,7 @@ metadata:
 | Panel on Python 3.10 or 3.11 | 1.9.6 |
 | Lumen | 1.4.1 |
 
-Panel 1.9.6 only partly fixes GHSA-4v47-xr5g-phqc: the Tornado `/session_info` endpoint is closed, but the FastAPI `/session_info` endpoint stays unauthenticated (it returns session digests, not ids). Signed session ids close the rest on any version.
+Panel 1.9.6 only partly fixes GHSA-4v47-xr5g-phqc: the Tornado `/rest/session_info` endpoint requires a login but not admin rights, and the FastAPI `/session_info` endpoint stays unauthenticated. Both return session digests, not ids. Upgrade to 1.10.2 or 1.11.2 for the full fix; signed session ids close the rest on any version.
 
 Older advisories, already published, are fixed in 1.9.5, 1.10.1 and 1.11.0, so any of the versions above includes them.
 
@@ -74,7 +74,7 @@ Affected when Panel's built-in OAuth is on with any provider except the PKCE cod
 
 ### GHSA-4v47-xr5g-phqc: sessions not bound to user, `/session_info` leaks ids (medium)
 
-Look for: `--rest-session-info`, `session_history=` or `pn.config.session_history` other than 0, ASGI `session_info=True`, and whether session ids are signed (`--session-ids signed`, or `BOKEH_SIGN_SESSIONS=yes` plus `BOKEH_SECRET_KEY`).
+Look for: `--rest-session-info`, `session_history=` or `pn.config.session_history` other than 0, ASGI/FastAPI `session_info=True` or a non-zero `config.session_history`, and whether session ids are signed (`--session-ids signed`, or `BOKEH_SIGN_SESSIONS=yes` plus `BOKEH_SECRET_KEY`).
 
 Affected (either path) when session ids are unsigned, which is the default, and:
 
@@ -87,7 +87,7 @@ Not affected when session ids are signed. Note the 1.9.6 partial fix above.
 
 Look for: `--oauth-refresh-tokens` / `oauth_refresh_tokens`, `--oauth-optional` / `oauth_optional`, `--oauth-guest-endpoints` / `oauth_guest_endpoints`, `--oauth-encryption-key` / `PANEL_OAUTH_ENCRYPTION`, and `pn.state.access_token` in code.
 
-Affected when all three hold: built-in OAuth, refresh tokens on, and guest access (`--oauth-optional` or a guest endpoint covering the app). Without an encryption key an unauthenticated attacker can read a known user's tokens; with one, the attacker can only make their session use the victim's `pn.state.access_token`, which matters if the app uses it. Not affected when any one of the three is off.
+Affected when all three hold: built-in OAuth, refresh tokens on, and guest access (`--oauth-optional` or a guest endpoint covering the app). The attacker needs no login, only the username of a victim with an active session whose tokens have been refreshed at least once. Without an encryption key an unauthenticated attacker can read a known user's tokens; with one, the attacker can only make their session use the victim's `pn.state.access_token`, which matters if the app uses it. Not affected when any one of the three is off.
 
 ### GHSA-f4hp-c7jm-p858: `location.sync` loads server files (medium)
 
