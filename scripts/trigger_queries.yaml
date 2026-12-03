@@ -26,8 +26,9 @@
   expect: [developing-with-holoviz]
 
 - id: mockup_app
-  prompt: Before I build it, mock up the screens of a sales dashboard so I can show my team what it will look like, in light and dark and on a phone.
-  expect: [developing-with-holoviz, mocking-up-panel-apps]
+  prompt: I'm going to build a sales dashboard with Panel. Before I do, mock up its screens so I can show my team what it will look like, in light and dark and on a phone.
+  # Agents that list sub-skills directly load this one without the routing skill.
+  expect: [mocking-up-panel-apps]
 
 - id: review_pr
   prompt: |
