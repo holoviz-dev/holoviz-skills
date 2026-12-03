@@ -4,7 +4,7 @@ description: Route to HoloViz sub-skills. Use for ANY task involving interactive
 user-invocable: true
 argument-hint: "[what to build — e.g. dashboard, plot a DataFrame, custom component]"
 metadata:
-  version: "2026.12.01"
+  version: "2026.12.03"
   author: holoviz
 ---
 
@@ -53,6 +53,9 @@ A single request often spans multiple skills. Read ALL that apply. Paths below a
 | Serve, screenshot, verify rendered output, benchmark startup, and debug a Panel app in a dev loop | `skills/panel/SKILL.md` + `skills/panel/iterating-on-panel-apps.md` |
 | Structure or scale a larger app — multiple views over shared state, sessions, caching, threading, deployment | `skills/panel/SKILL.md` + `skills/panel/designing-panel-architecture.md` |
 | Migrate an existing plain-Panel app to `panel.ui` (start with the `panel migrate` codemod) | `skills/panel/SKILL.md` + `skills/panel/migrating-to-panel-ui.md` |
+| Mock up a dashboard or app screen before building it, or show stakeholders what the app will look like | `skills/mocking-up-panel-apps/SKILL.md` + `skills/mocking-up-panel-apps/building-the-mockup-kit.md` + `skills/mocking-up-panel-apps/writing-the-mockup-readme.md` |
+| Compare layout options for a Panel app as mockups | `skills/mocking-up-panel-apps/SKILL.md` + `skills/mocking-up-panel-apps/building-the-mockup-kit.md` |
+| Build a Panel app from an agreed mockup | `skills/mocking-up-panel-apps/SKILL.md` + `skills/mocking-up-panel-apps/from-mockup-to-panel-code.md` + `skills/panel/SKILL.md` + `skills/panel/using-panel-ui.md` + `skills/panel/converting-designs-to-panel-ui.md` |
 | Check a Panel or Lumen app or deployment against the security advisories, or harden a Panel server | `skills/security-review/SKILL.md` + `skills/panel/SKILL.md` |
 | Debug a Panel app that serves but misbehaves — nothing updates, blank Page, flicker, screenshot spinner, version/deprecation surprises | `skills/panel/SKILL.md` + `skills/panel/troubleshooting-panel-apps.md` |
 
@@ -64,4 +67,5 @@ A single request often spans multiple skills. Read ALL that apply. Paths below a
 | [hvplot](skills/hvplot/SKILL.md) | `.hvplot` accessor, hover tooltips, styling, big data, timeseries, subplots |
 | [holoviews](skills/holoviews/SKILL.md) | Elements, `.opts()`, session defaults (`hv.opts.defaults`), hover tooltips, formatters, Bokeh tools, DynamicMap, streams, link_selections, decluttering plots |
 | [panel](skills/panel/SKILL.md) | Static layout, reactivity, widgets, defaults, templates, serving, performance, plotting gotchas; 14 topic references indexed in its own References section |
+| [mocking-up-panel-apps](skills/mocking-up-panel-apps/SKILL.md) | Static mockups of a Panel app before building it: a generator kit drawing `pn.ui.Page`, light/dark and Primitives toggles naming the component behind each element, Playwright captures, a contact sheet, a README per screen, and the step from mockup to code |
 | [security-review](skills/security-review/SKILL.md) | Checking Panel and Lumen apps and deployments against the December 2026 advisories, server hardening |
