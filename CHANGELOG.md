@@ -14,6 +14,7 @@ in-progress notes so it is skipped by the extraction.
 
 ### Added
 
+- **Mocking up Panel apps**: a `mocking-up-panel-apps` sub-skill for designing a Panel app before building it. A small Python kit (`assets/kit/`) generates static screens of a `pn.ui.Page` with light/dark and Primitives toggles that label the `panel.ui` component or hvPlot plot behind each element, captures them with Playwright at desktop and phone size and makes a contact sheet. A README template maps each screen to its components and data, and a reference walks from the mockup to `panel.ui` code with the worked penguin example built as an app. The `developing-with-holoviz` description now names mocking up a dashboard or app's screens.
 - **Security review** — a `security-review` sub-skill walks an agent through checking a Panel or Lumen app and its deployment against the advisories fixed in Panel 1.9.6, 1.10.2 and 1.11.2 and Lumen 1.4.1, reporting each as affected, not affected or needing a human check, with the fix, plus a server hardening checklist.
 - **Problem, value, solution explainers** — the explanatory-video reference covers a sales
   grid (one row per product, revealed cell by cell on the narration), with rules from review:

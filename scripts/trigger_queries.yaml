@@ -25,6 +25,11 @@
   prompt: I have a Plotly figure. Put it in a small Python web app next to a slider that changes the data.
   expect: [developing-with-holoviz]
 
+- id: mockup_app
+  prompt: I'm going to build a sales dashboard with Panel. Before I do, mock up its screens so I can show my team what it will look like, in light and dark and on a phone.
+  # Agents that list sub-skills directly load this one without the routing skill.
+  expect: [mocking-up-panel-apps]
+
 - id: review_pr
   prompt: |
     Review this change to Panel for code quality and test coverage.
